@@ -1,0 +1,3 @@
+# Local Node version. Keep in sync with the volta and engines fields in package.json.
+[tools]
+node = "24.22.0"
