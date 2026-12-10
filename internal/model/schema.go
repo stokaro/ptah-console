@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
@@ -97,16 +98,25 @@ func Schema(schema *operatorv1alpha1.PtahSchema) *consolev1.Schema {
 	return out
 }
 
+// urlSecret names the Secret key a target reads its connection URL from. A
+// target that reads it from a SecretProviderClass has no Secret, and its
+// Target names none.
+func urlSecret(out *consolev1.Target, from *corev1.SecretKeySelector) *consolev1.Target {
+	if from != nil {
+		out.SecretName = from.Name
+		out.SecretKey = from.Key
+	}
+	return out
+}
+
 func schemaTarget(schema *operatorv1alpha1.PtahSchema) *consolev1.Target {
 	target := schema.Status.Target
-	out := &consolev1.Target{
+	out := urlSecret(&consolev1.Target{
 		Engine:               string(schema.Spec.Target.Engine),
-		SecretName:           schema.Spec.Target.URLFrom.Name,
-		SecretKey:            schema.Spec.Target.URLFrom.Key,
 		LastObservedAt:       timestamp(target.LastObservedAt),
 		HighestDriftSeverity: target.HighestDriftSeverity,
 		DriftFindingCount:    target.DriftFindingCount,
-	}
+	}, schema.Spec.Target.URLFrom)
 	if realm := schema.Spec.Target.RealmRef; realm != nil {
 		out.Realm = realm.Name
 	}

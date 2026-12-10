@@ -47,7 +47,7 @@ func arrange(t *testing.T, user string) string {
 		Spec: operatorv1alpha1.PtahSchemaSpec{
 			Target: operatorv1alpha1.DatabaseTargetSpec{
 				Engine: operatorv1alpha1.DatabaseEnginePostgreSQL, CoordinationKey: "envtest/" + namespace,
-				URLFrom: corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "database"}, Key: "url"},
+				URLFrom: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "database"}, Key: "url"},
 			},
 			Desired: operatorv1alpha1.SourceSpec{
 				OCIRef: "oci://registry.example/shop/schema:1.0.0",

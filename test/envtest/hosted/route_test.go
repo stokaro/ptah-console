@@ -385,7 +385,7 @@ func schemaFixture(namespace, name string) *operatorv1alpha1.PtahSchema {
 			Target: operatorv1alpha1.DatabaseTargetSpec{
 				Engine:          operatorv1alpha1.DatabaseEnginePostgreSQL,
 				CoordinationKey: "envtest/" + namespace,
-				URLFrom: corev1.SecretKeySelector{
+				URLFrom: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{Name: name + "-database"}, Key: "url",
 				},
 			},

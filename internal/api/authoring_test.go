@@ -94,7 +94,7 @@ func TestAuthoringBuildsTheObjectFromTheFields(t *testing.T) {
 	t.Parallel()
 	target := operatorv1alpha1.DatabaseTargetSpec{
 		Engine: "PostgreSQL", CoordinationKey: "production/storefront",
-		URLFrom: corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "storefront-database"}, Key: "url"},
+		URLFrom: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "storefront-database"}, Key: "url"},
 	}
 	tests := []struct {
 		name   string

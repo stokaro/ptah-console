@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -670,24 +671,52 @@ func stateOf(stages []*consolev1.Stage, name string) consolev1.StageState {
 func TestTheTargetCarriesTheSecretReferenceOnly(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
+	from := &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "storefront-database"}, Key: "url"}
 	schema := schemaWith()
 	schema.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
-	schema.Spec.Target.URLFrom.Name = "storefront-database"
-	schema.Spec.Target.URLFrom.Key = "url"
+	schema.Spec.Target.URLFrom = from
+	migration := migrationWith(operatorv1alpha1.PtahMigrationStatus{})
+	migration.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
+	migration.Spec.Target.URLFrom = from
 
-	target := model.Schema(schema).GetTarget()
+	for name, target := range map[string]*consolev1.Target{
+		"schema":    model.Schema(schema).GetTarget(),
+		"migration": model.Migration(migration).GetTarget(),
+	} {
+		c.Assert(target.GetSecretName(), qt.Equals, "storefront-database", qt.Commentf(name))
+		c.Assert(target.GetSecretKey(), qt.Equals, "url", qt.Commentf(name))
+		c.Assert(target.GetEngine(), qt.Equals, "PostgreSQL", qt.Commentf(name))
+	}
+}
 
-	c.Assert(target.GetSecretName(), qt.Equals, "storefront-database")
-	c.Assert(target.GetSecretKey(), qt.Equals, "url")
-	c.Assert(target.GetEngine(), qt.Equals, "PostgreSQL")
+// A target that reads its URL from a SecretProviderClass has no Secret, and
+// the console names none rather than failing on the empty reference.
+func TestATargetReadFromASecretProviderClassNamesNoSecret(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	from := &operatorv1alpha1.SecretProviderClassObjectSelector{Name: "storefront-vault", ObjectName: "url"}
+	schema := schemaWith()
+	schema.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
+	schema.Spec.Target.URLFromSecretProviderClass = from
+	migration := migrationWith(operatorv1alpha1.PtahMigrationStatus{})
+	migration.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
+	migration.Spec.Target.URLFromSecretProviderClass = from
+
+	for name, target := range map[string]*consolev1.Target{
+		"schema":    model.Schema(schema).GetTarget(),
+		"migration": model.Migration(migration).GetTarget(),
+	} {
+		c.Assert(target.GetSecretName(), qt.Equals, "", qt.Commentf(name))
+		c.Assert(target.GetSecretKey(), qt.Equals, "", qt.Commentf(name))
+		c.Assert(target.GetEngine(), qt.Equals, "PostgreSQL", qt.Commentf(name))
+	}
 }
 
 func TestTheSpecIsShownAsYAMLWithoutTheStatus(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	schema := schemaWith()
-	schema.Spec.Target.URLFrom.Name = "storefront-database"
-	schema.Spec.Target.URLFrom.Key = "url"
+	schema.Spec.Target.URLFrom = &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "storefront-database"}, Key: "url"}
 	schema.Status.Phase = "AwaitingApproval"
 
 	spec := model.Schema(schema).GetSpecYaml()
