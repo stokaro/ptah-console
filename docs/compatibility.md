@@ -20,6 +20,20 @@ a release refuses to build unless its row names a released operator that
 Before `v1` neither the operator's API nor the console promises compatibility
 across versions. Pin both, and move them together the way this table says.
 
+Console 0.4.0 cannot review schema plans from operator v0.2.15 or later when
+they carry a field its plan reader does not know. A PostgreSQL plan records
+`placed_schema` unless the connection URL pins a `search_path`, and a plan that
+changes a view records `before_plan`. The console shows no SQL for such a plan
+and refuses to approve it. Install console 0.4.1, or review and approve with
+`kubectl ptah` of the operator's version.
+
+Console 0.4.1 does not describe two things operator v0.2.19 added:
+
+- A target whose connection URL comes from a SecretProviderClass shows a dash
+  under "Address from".
+- An S3 source is shown as an OCI artifact with no reference. The console
+  refuses to change it, and the resource's spec says what it is.
+
 What the console checks while it runs, rather than trusting the table:
 
 - It approves a schema plan only when its plan reader read and verified the
