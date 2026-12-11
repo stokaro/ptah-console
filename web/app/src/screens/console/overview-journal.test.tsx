@@ -3,7 +3,7 @@ import { timestampFromDate } from "@bufbuild/protobuf/wkt"
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { axe } from "jest-axe"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   Access,
@@ -47,6 +47,16 @@ const busy = () =>
   ])
 
 describe("The overview, from the journals", () => {
+  // The charts count by UTC day, and the journals here date from minutes ago:
+  // shortly after midnight that is the day before. Only Date is fixed, so the
+  // queries still wait on real timers.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-01T12:00:00Z") })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("says on the tiles what moved in the last 24 hours", async () => {
     renderConsole("/console", { schemas: [busy()], migrations: [] })
 
