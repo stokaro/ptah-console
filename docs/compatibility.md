@@ -22,10 +22,11 @@ across versions. Pin both, and move them together the way this table says.
 
 Console 0.4.0 cannot review schema plans from operator v0.2.15 or later when
 they carry a field its plan reader does not know. A PostgreSQL plan records
-`placed_schema` unless the connection URL pins a `search_path`, and a plan that
-changes a view records `before_plan`. The console shows no SQL for such a plan
-and refuses to approve it. Install console 0.4.1, or review and approve with
-`kubectl ptah` of the operator's version.
+`placed_schema` unless the connection URL pins a `search_path`. Since operator
+v0.2.16 a PostgreSQL or MySQL plan also records `omissions` when its statements
+leave a declaration out. The console shows no SQL for such a plan and refuses
+to approve it. Install console 0.4.1, or review and approve with `kubectl ptah`
+of the operator's version.
 
 Console 0.4.1 does not describe two things operator v0.2.19 added:
 
