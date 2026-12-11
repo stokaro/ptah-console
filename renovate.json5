@@ -1,6 +1,8 @@
 {
-  // Renovate does nothing until the GitHub App is installed on the repository;
-  // this file is what it reads once it is.
+  // The Renovate GitHub App is installed on every repository of the
+  // organization. Mend's default for such an installation is Silent mode, which
+  // looks updates up and opens nothing. A repository leaves it when it is set
+  // to Interactive at https://developer.mend.io/.
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: [
     'config:recommended',
@@ -32,6 +34,28 @@
       matchManagers: ['gomod'],
       matchPackageNames: ['github.com/stokaro/ptah-operator'],
       enabled: false,
+    },
+    {
+      // govulncheck is a required check, and it reports a vulnerability in the
+      // Go standard library or a golang.org/x module the day it is published,
+      // on every open pull request. So these do not wait for Monday.
+      matchManagers: ['gomod'],
+      matchDepNames: ['go'],
+      matchDepTypes: ['toolchain'],
+      groupName: 'Go toolchain',
+      schedule: ['at any time'],
+    },
+    {
+      // Renovate leaves indirect modules alone unless a rule enables them, and
+      // golang.org/x/net is one here. Only the root module: govulncheck does
+      // not scan the ones under tools/. telemetry has no releases, so every
+      // commit to it would be an update.
+      matchManagers: ['gomod'],
+      matchFileNames: ['go.mod'],
+      matchPackageNames: ['golang.org/x/**', '!golang.org/x/telemetry'],
+      enabled: true,
+      groupName: 'golang.org/x modules',
+      schedule: ['at any time'],
     },
     {
       matchManagers: ['npm'],
