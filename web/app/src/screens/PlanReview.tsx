@@ -264,6 +264,8 @@ function sourceKindName(kind: SourceKind): string {
       return "ConfigMap"
     case SourceKind.HTTPS:
       return "HTTPS"
+    case SourceKind.S3:
+      return "S3"
     default:
       return "An unknown source"
   }

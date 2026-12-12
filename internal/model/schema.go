@@ -172,7 +172,7 @@ func schemaStages(schema *operatorv1alpha1.PtahSchema, c conditions) []*consolev
 func schemaResolve(schema *operatorv1alpha1.PtahSchema, c conditions) *consolev1.Stage {
 	status := schema.Status
 	if source := schemaSource(schema); unverifiedSource(source) {
-		// A ConfigMap, Git or HTTPS source has no verification policy: once
+		// A ConfigMap, Git, HTTPS or S3 source has no verification policy: once
 		// its files are read, Resolve is done.
 		switch {
 		case c.is(operatorv1alpha1.ConditionArtifactResolved, metav1.ConditionFalse):

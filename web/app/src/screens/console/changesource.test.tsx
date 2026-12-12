@@ -314,6 +314,7 @@ describe("Change source", () => {
       "an HTTPS source",
       { schemas: [ociSchema((schema) => (schema.source!.kind = SourceKind.HTTPS))] },
     ],
+    ["an S3 source", { schemas: [ociSchema((schema) => (schema.source!.kind = SourceKind.S3))] }],
     ["a read-only console", { schemas: [ociSchema()], readOnly: true }],
   ])("is not offered to %s", async (_, fixture: Fixture) => {
     const user = userEvent.setup()

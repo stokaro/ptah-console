@@ -17,16 +17,18 @@ import (
 	"github.com/stokaro/ptah-console/internal/model"
 )
 
-// The fields below are the ones the operator writes for a ConfigMap, a Git
-// and an HTTPS source. Its acceptance runs record no full status document of
-// a migration for any of them, nor of a schema for the first two, so these
-// are built from its API types rather than read.
+// The fields below are the ones the operator writes for a ConfigMap, a Git,
+// an HTTPS and an S3 source. Its acceptance runs record no full status
+// document of a migration for any of them, nor of a schema for the first two,
+// so these are built from its API types rather than read.
 const (
 	commit         = "3f1c2b0a9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a"
 	contentDigest  = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	policyDigest   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	ociDigest      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 	downloadDigest = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+	objectDigest   = "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+	objectVersion  = "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY"
 	snapshotName   = "ptah-source-0a1b2c3d4e5f6a7b8c9d0e1f"
 )
 
@@ -44,6 +46,21 @@ func httpsMigration() *operatorv1alpha1.HTTPSSourceSpec {
 	return &operatorv1alpha1.HTTPSSourceSpec{
 		URL: "https://downloads.example/acme/migrations.tar.gz", Digest: downloadDigest,
 		Format: operatorv1alpha1.HTTPSFormatTarGzip, Path: "db/migrations",
+	}
+}
+
+func s3Migration() *operatorv1alpha1.S3SourceSpec {
+	return &operatorv1alpha1.S3SourceSpec{
+		Endpoint: "https://s3.example:9000", Region: "eu-central-1", Bucket: "acme-releases", Key: "app/migrations.tar.gz",
+		Digest: objectDigest, Format: operatorv1alpha1.HTTPSFormatTarGzip, Path: "db/migrations",
+	}
+}
+
+// s3Requested is what the console reads from s3Migration's spec alone.
+func s3Requested() *consolev1.Source {
+	return &consolev1.Source{
+		Kind: consolev1.SourceKind_SOURCE_KIND_S3, Requested: "s3://acme-releases/app/migrations.tar.gz",
+		Endpoint: "https://s3.example:9000", Region: "eu-central-1", Path: "db/migrations", Format: "TarGzip", Digest: objectDigest,
 	}
 }
 
@@ -77,6 +94,46 @@ func TestASchemaWithAnHTTPSSourceResolvesOnceTheDownloadMatched(t *testing.T) {
 	})
 	c.Assert(states(out.GetStages()), qt.DeepEquals, []consolev1.StageState{done, done, waiting, waiting, waiting})
 	c.Assert(out.GetStages()[0].GetDetail(), qt.Equals, "download sha256:74c65b2a7497")
+	c.Assert(kinds(out.GetAttention()), qt.DeepEquals, []consolev1.AttentionKind{consolev1.AttentionKind_ATTENTION_KIND_WAITING_FOR_APPROVAL})
+}
+
+// A schema with an S3 source, as the operator's s3-sources phase read it once
+// the source selected its CA: the object resolved at the version the server
+// served, since the spec names none, no ArtifactVerified, and a plan waiting
+// for an approval. The reading is a status, so the spec is the one that
+// status resolved. A console that read the source as an OCI artifact
+// reported no reference and waited for a verification the operator never
+// writes, and left Resolve waiting.
+func TestASchemaWithAnS3SourceResolvesOnceTheObjectMatched(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	var schema operatorv1alpha1.PtahSchema
+	reading(t, "s3-ca-pin-recovered-schema.json", &schema)
+	asWritten(&schema.ObjectMeta, schema.Status.ObservedGeneration)
+	object := schema.Status.Source.S3
+	c.Assert(object, qt.IsNotNil)
+	c.Assert(apimeta.FindStatusCondition(schema.Status.Conditions, "ArtifactVerified"), qt.IsNil)
+	schema.Spec.Desired = operatorv1alpha1.SourceSpec{S3: &operatorv1alpha1.S3SourceSpec{
+		Endpoint: object.Endpoint, Region: object.Region, Bucket: object.Bucket, Key: object.Key,
+		Digest: object.Digest, Format: object.Format, Path: object.Path,
+	}}
+
+	out := model.Schema(&schema)
+
+	c.Assert(out.GetSource(), qt.CmpEquals(protocmp.Transform()), &consolev1.Source{
+		Kind: consolev1.SourceKind_SOURCE_KIND_S3, Requested: "s3://e2e-s3-private/refused/ca-pin.sql",
+		Endpoint:        "https://e2e-s3.ptah-test-a-1-36-4-local-a9143a3165-49912-6667f02f65.svc",
+		Region:          "us-east-1",
+		Path:            "schema.sql",
+		Format:          "File",
+		Digest:          "sha256:44bfd90b54296ebdaa2922fa6b259418049143389ad32334f3f0b3ec67ac8875",
+		Resolved:        "sha256:44bfd90b54296ebdaa2922fa6b259418049143389ad32334f3f0b3ec67ac8875",
+		ResolvedVersion: "2fc0e2a7-2c55-42f2-91e4-c557404c3f41",
+		ResolvedAt:      timestamppb.New(schema.Status.Source.ResolvedAt.Time),
+		ContentDigest:   "sha256:b15219c5ae56c9b02a14f5a61dbbeb0be65b8dbfb5bb47d749de557426def475",
+	})
+	c.Assert(states(out.GetStages()), qt.DeepEquals, []consolev1.StageState{done, done, waiting, waiting, waiting})
+	c.Assert(out.GetStages()[0].GetDetail(), qt.Equals, "object sha256:44bfd90b5429")
 	c.Assert(kinds(out.GetAttention()), qt.DeepEquals, []consolev1.AttentionKind{consolev1.AttentionKind_ATTENTION_KIND_WAITING_FOR_APPROVAL})
 }
 
@@ -290,6 +347,69 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 			},
 			state: active,
 		},
+		{
+			// The spec names no version, so the binding records the one the
+			// server served and every operation reads it.
+			name: "an S3 object",
+			spec: operatorv1alpha1.SourceSpec{S3: s3Migration(), SourcePolicyFrom: policyFrom()},
+			status: operatorv1alpha1.PtahMigrationStatus{
+				Phase: operatorv1alpha1.MigrationPhaseReading,
+				Artifact: &operatorv1alpha1.SourceAccessBinding{S3: &operatorv1alpha1.S3SourceBinding{
+					Endpoint: "https://s3.example:9000", Region: "eu-central-1", Bucket: "acme-releases", Key: "app/migrations.tar.gz",
+					VersionID: objectVersion, Digest: objectDigest, Format: operatorv1alpha1.HTTPSFormatTarGzip,
+					Path: "db/migrations", ContentDigest: contentDigest,
+				}},
+				SourcePolicy: &operatorv1alpha1.SourcePolicyBinding{UID: "policy-uid", Digest: policyDigest},
+			},
+			want: func() *consolev1.Source {
+				want := s3Requested()
+				want.Resolved, want.ResolvedVersion, want.ContentDigest = objectDigest, objectVersion, contentDigest
+				want.Policy = &consolev1.SourcePolicy{Name: "team-sources", Uid: "policy-uid", Digest: policyDigest}
+				return want
+			}(),
+			state: done, detail: "object sha256:666666666666",
+		},
+		{
+			// The spec names the version, and the binding reads that one.
+			name: "an S3 object at the version the spec names",
+			spec: func() operatorv1alpha1.SourceSpec {
+				spec := s3Migration()
+				spec.VersionID = objectVersion
+				return operatorv1alpha1.SourceSpec{S3: spec}
+			}(),
+			status: operatorv1alpha1.PtahMigrationStatus{
+				Phase: operatorv1alpha1.MigrationPhaseReading,
+				Artifact: &operatorv1alpha1.SourceAccessBinding{S3: &operatorv1alpha1.S3SourceBinding{
+					Endpoint: "https://s3.example:9000", Region: "eu-central-1", Bucket: "acme-releases", Key: "app/migrations.tar.gz",
+					VersionID: objectVersion, Digest: objectDigest, Format: operatorv1alpha1.HTTPSFormatTarGzip,
+					Path: "db/migrations", ContentDigest: contentDigest,
+				}},
+			},
+			want: func() *consolev1.Source {
+				want := s3Requested()
+				want.Ref, want.Resolved, want.ResolvedVersion, want.ContentDigest = objectVersion, objectDigest, objectVersion, contentDigest
+				return want
+			}(),
+			state: done, detail: "object sha256:666666666666",
+		},
+		{
+			// The source moved from OCI to S3 and has not been read since.
+			name: "an S3 source whose status still holds an OCI artifact",
+			spec: operatorv1alpha1.SourceSpec{S3: s3Migration()},
+			status: operatorv1alpha1.PtahMigrationStatus{
+				Phase:    operatorv1alpha1.MigrationPhaseInSync,
+				Artifact: &operatorv1alpha1.SourceAccessBinding{ResolvedReference: "oci://registry.example/team/migrations@" + ociDigest, Digest: ociDigest},
+			},
+			want:  s3Requested(),
+			state: waiting,
+		},
+		{
+			name:   "an S3 source being read",
+			spec:   operatorv1alpha1.SourceSpec{S3: s3Migration()},
+			status: operatorv1alpha1.PtahMigrationStatus{Phase: operatorv1alpha1.MigrationPhaseResolving},
+			want:   s3Requested(),
+			state:  active,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -364,7 +484,7 @@ func TestAChangedSourceNamesTheSpecsReferenceBesideTheResolvedOne(t *testing.T) 
 	c.Assert(fromMigration.GetResolved(), qt.Equals, "oci://registry.example/team/schema@"+ociDigest)
 }
 
-// A plan computed from a ConfigMap, Git or HTTPS source is bound to the
+// A plan computed from a ConfigMap, Git, HTTPS or S3 source is bound to the
 // revision, the content and the policy, and the console reads its contract.
 func TestAPlanBoundToASourceSaysWhatItIsBoundTo(t *testing.T) {
 	t.Parallel()
@@ -398,6 +518,21 @@ func TestAPlanBoundToASourceSaysWhatItIsBoundTo(t *testing.T) {
 			name: "an HTTPS download", contract: 2, supported: true,
 			source: &operatorv1alpha1.PlanSourceBinding{Kind: operatorv1alpha1.SourceKindHTTPS, Revision: policyDigest, ContentDigest: contentDigest},
 			want:   &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_HTTPS, Revision: policyDigest, ContentDigest: contentDigest},
+		},
+		{
+			// The revision of an S3 plan is the digest of the endpoint's
+			// authority, the bucket, the key and the path, never of the
+			// object or its version. The values are the ones the plan in
+			// s3-ca-pin-recovered-schema.json names.
+			name: "an S3 object", contract: 2, supported: true,
+			source: &operatorv1alpha1.PlanSourceBinding{
+				Kind: operatorv1alpha1.SourceKindS3, Revision: "sha256:2b82c9eff7c3b15353dec94319e2d4ddf1fef724859110ab52252ba87074f5b8",
+				ContentDigest: "sha256:b15219c5ae56c9b02a14f5a61dbbeb0be65b8dbfb5bb47d749de557426def475",
+			},
+			want: &consolev1.PlanSource{
+				Kind: consolev1.SourceKind_SOURCE_KIND_S3, Revision: "sha256:2b82c9eff7c3b15353dec94319e2d4ddf1fef724859110ab52252ba87074f5b8",
+				ContentDigest: "sha256:b15219c5ae56c9b02a14f5a61dbbeb0be65b8dbfb5bb47d749de557426def475",
+			},
 		},
 		{name: "a contract this build does not read", contract: 3},
 	}

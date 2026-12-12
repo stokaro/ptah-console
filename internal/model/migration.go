@@ -119,7 +119,7 @@ func migrationStages(migration *operatorv1alpha1.PtahMigration, c conditions) []
 func migrationResolve(migration *operatorv1alpha1.PtahMigration, c conditions) *consolev1.Stage {
 	status := migration.Status
 	if source := migrationSource(migration, c); unverifiedSource(source) {
-		// A ConfigMap, Git or HTTPS source has no verification policy: the
+		// A ConfigMap, Git, HTTPS or S3 source has no verification policy: the
 		// artifact binding the history read takes is the whole of Resolve.
 		switch {
 		case source.GetResolved() != "":

@@ -200,6 +200,7 @@ enum SourceKind {
   SOURCE_KIND_CONFIG_MAP = 2;
   SOURCE_KIND_GIT = 3;
   SOURCE_KIND_HTTPS = 4;
+  SOURCE_KIND_S3 = 5;
 }
 
 // Source is what a resource asked for and what it resolved to. For an OCI
@@ -210,7 +211,9 @@ enum SourceKind {
 // For an HTTPS source, requested is the URL, path what the download selects
 // and format how it carries the files, digest is the SHA-256 the spec pins the
 // download to, and resolved the SHA-256 of the download the last resolution
-// read. A ConfigMap, Git or HTTPS source has no verification policy, so
+// read. An S3 source reads the same way, with s3://bucket/key as requested,
+// the endpoint and region beside it, and the version the spec names, if any,
+// as ref. A ConfigMap, Git, HTTPS or S3 source has no verification policy, so
 // verified stays false; content_digest is the digest of the selected files.
 message Source {
   string requested = 1;
@@ -228,20 +231,28 @@ message Source {
   // source replaces. A schema's requested is the reference the operator last
   // resolved, until it observes a change.
   string spec_reference = 12;
-  // For an HTTPS source, File, TarGzip or Zip.
+  // For an HTTPS or S3 source, File, TarGzip or Zip.
   string format = 13;
+  // For an S3 source, the S3 API's address the request goes to.
+  string endpoint = 14;
+  // For an S3 source, the region a request is signed for.
+  string region = 15;
+  // For an S3 source, the object version every operation reads, as the last
+  // resolution bound it: the one the spec names, or the one the server
+  // served. A bucket that keeps no versions leaves it empty.
+  string resolved_version = 16;
 }
 
-// SourcePolicy is the source policy a ConfigMap, Git or HTTPS source names,
-// and the one its last resolution was checked against.
+// SourcePolicy is the source policy a ConfigMap, Git, HTTPS or S3 source
+// names, and the one its last resolution was checked against.
 message SourcePolicy {
   string name = 1;
   string uid = 2;
   string digest = 3;
 }
 
-// PlanSource is what a plan computed from a ConfigMap, Git or HTTPS source is
-// bound to, in place of an artifact digest.
+// PlanSource is what a plan computed from a ConfigMap, Git, HTTPS or S3
+// source is bound to, in place of an artifact digest.
 message PlanSource {
   SourceKind kind = 1;
   string revision = 2;

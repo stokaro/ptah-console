@@ -317,16 +317,18 @@ export function ConditionsCard({ conditions, now }: { conditions: Condition[]; n
 
 /**
  * The source as requested and as resolved. An OCI artifact also says whether
- * its signature was verified; a ConfigMap, a Git repository or an HTTPS
- * download has no verification policy, and says which files were read and
- * under which source policy instead. A download also names the digest the
- * spec pins it to beside the digest of the one the last resolution read.
+ * its signature was verified; a ConfigMap, a Git repository, an HTTPS
+ * download or an S3 object has no verification policy, and says which files
+ * were read and under which source policy instead. A download or an object
+ * also names the digest the spec pins it to beside the digest of the one the
+ * last resolution read.
  */
 export function ArtifactCard({ source, now }: { source?: Source; now: Date }) {
   if (
     source?.kind === SourceKind.GIT ||
     source?.kind === SourceKind.CONFIG_MAP ||
-    source?.kind === SourceKind.HTTPS
+    source?.kind === SourceKind.HTTPS ||
+    source?.kind === SourceKind.S3
   ) {
     return (
       <Card title="Source">
@@ -384,6 +386,29 @@ function selectionFacts(source: Source): [string, ReactNode][] {
         ["Path", <Mono key="p" value={source.path} />],
         ["Pinned to", <Mono key="g" value={source.digest} />],
         ["Download", <Mono key="s" value={source.resolved} />],
+      ]
+    case SourceKind.S3:
+      // Without a version in the spec, a resolution reads the current one
+      // and every later operation reads the version the server served it.
+      return [
+        ["Object", <Mono key="r" value={source.requested} />],
+        ["Endpoint", <Mono key="e" value={source.endpoint} />],
+        ["Region", <Mono key="n" value={source.region} />],
+        [
+          "Version",
+          source.ref ? (
+            <Mono key="v" value={source.ref} />
+          ) : (
+            <span key="v" className="text-mute">
+              current
+            </span>
+          ),
+        ],
+        ["Format", <Mono key="f" value={source.format} />],
+        ["Path", <Mono key="p" value={source.path} />],
+        ["Pinned to", <Mono key="g" value={source.digest} />],
+        ["Download", <Mono key="s" value={source.resolved} />],
+        ["Version read", <Mono key="b" value={source.resolvedVersion} />],
       ]
     default:
       return [
