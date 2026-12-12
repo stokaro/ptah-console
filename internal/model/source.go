@@ -31,6 +31,11 @@ func schemaSource(schema *operatorv1alpha1.PtahSchema) *consolev1.Source {
 		if download := status.HTTPS; download != nil {
 			out.Resolved, out.ContentDigest = download.Digest, download.ContentDigest
 		}
+	case spec.S3 != nil:
+		s3Source(out, spec.S3)
+		if object := status.S3; object != nil {
+			out.Resolved, out.ContentDigest, out.ResolvedVersion = object.Digest, object.ContentDigest, object.VersionID
+		}
 	default:
 		out.Kind, out.SpecReference = consolev1.SourceKind_SOURCE_KIND_OCI, spec.OCIRef
 		out.Requested = firstOf(status.RequestedReference, spec.OCIRef)
@@ -61,6 +66,11 @@ func migrationSource(migration *operatorv1alpha1.PtahMigration, c conditions) *c
 		if artifact != nil && artifact.HTTPS != nil {
 			out.Resolved, out.ContentDigest = artifact.HTTPS.Digest, artifact.HTTPS.ContentDigest
 		}
+	case spec.S3 != nil:
+		s3Source(out, spec.S3)
+		if artifact != nil && artifact.S3 != nil {
+			out.Resolved, out.ContentDigest, out.ResolvedVersion = artifact.S3.Digest, artifact.S3.ContentDigest, artifact.S3.VersionID
+		}
 	default:
 		out.Kind, out.Requested, out.SpecReference = consolev1.SourceKind_SOURCE_KIND_OCI, spec.OCIRef, spec.OCIRef
 		if artifact != nil {
@@ -78,13 +88,24 @@ func httpsSource(out *consolev1.Source, spec *operatorv1alpha1.HTTPSSourceSpec) 
 	out.Format, out.Digest = string(spec.Format), spec.Digest
 }
 
+// s3Source is what the spec of an S3 source names: the object as
+// s3://bucket/key, the endpoint the request goes to and the region it is
+// signed for, the version when the spec names one, the digest the object is
+// pinned to, and what it selects.
+func s3Source(out *consolev1.Source, spec *operatorv1alpha1.S3SourceSpec) {
+	out.Kind, out.Requested, out.Path = consolev1.SourceKind_SOURCE_KIND_S3, "s3://"+spec.Bucket+"/"+spec.Key, spec.Path
+	out.Endpoint, out.Region, out.Ref = spec.Endpoint, spec.Region, spec.VersionID
+	out.Format, out.Digest = string(spec.Format), spec.Digest
+}
+
 // unverifiedSource reports a source with no verification policy: a ConfigMap,
-// a Git repository or an HTTPS download. The operator writes no
+// a Git repository, an HTTPS download or an S3 object. The operator writes no
 // ArtifactVerified for one, so its resolution is the whole of the Resolve
 // stage.
 func unverifiedSource(source *consolev1.Source) bool {
 	switch source.GetKind() {
-	case consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, consolev1.SourceKind_SOURCE_KIND_GIT, consolev1.SourceKind_SOURCE_KIND_HTTPS:
+	case consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, consolev1.SourceKind_SOURCE_KIND_GIT,
+		consolev1.SourceKind_SOURCE_KIND_HTTPS, consolev1.SourceKind_SOURCE_KIND_S3:
 		return true
 	default:
 		return false
@@ -101,6 +122,8 @@ func resolvedDetail(source *consolev1.Source) string {
 		return "commit " + shortCommit(source.GetResolved())
 	case source.GetKind() == consolev1.SourceKind_SOURCE_KIND_HTTPS:
 		return "download " + shortDigest(source.GetResolved())
+	case source.GetKind() == consolev1.SourceKind_SOURCE_KIND_S3:
+		return "object " + shortDigest(source.GetResolved())
 	default:
 		return "snapshot " + source.GetResolved()
 	}
@@ -154,8 +177,8 @@ func sourcePolicy(spec operatorv1alpha1.SourceSpec, bound *operatorv1alpha1.Sour
 	return out
 }
 
-// planSource is what a plan computed from a ConfigMap, Git or HTTPS source is
-// bound to. A plan computed from an OCI artifact has none.
+// planSource is what a plan computed from a ConfigMap, Git, HTTPS or S3
+// source is bound to. A plan computed from an OCI artifact has none.
 func planSource(source *operatorv1alpha1.PlanSourceBinding) *consolev1.PlanSource {
 	if source == nil {
 		return nil
@@ -168,6 +191,8 @@ func planSource(source *operatorv1alpha1.PlanSourceBinding) *consolev1.PlanSourc
 		out.Kind = consolev1.SourceKind_SOURCE_KIND_GIT
 	case operatorv1alpha1.SourceKindHTTPS:
 		out.Kind = consolev1.SourceKind_SOURCE_KIND_HTTPS
+	case operatorv1alpha1.SourceKindS3:
+		out.Kind = consolev1.SourceKind_SOURCE_KIND_S3
 	}
 	if policy := source.Policy; policy != nil {
 		out.PolicyUid, out.PolicyDigest = string(policy.UID), policy.Digest

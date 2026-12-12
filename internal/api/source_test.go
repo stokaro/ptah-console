@@ -336,6 +336,12 @@ func TestSetSourceRefusesWhatThePersonDidNotSee(t *testing.T) {
 				URL: "https://downloads.example/shop/schema.sql", Format: operatorv1alpha1.HTTPSFormatFile, Path: "schema.sql",
 			}}
 		})}, request: func(*consolev1.SetSourceRequest) {}, says: "spec.desired of storefront names an HTTPS source, not an OCI artifact. Nothing was changed."},
+		{name: "an S3 source", kind: migration, stored: []client.Object{withSource(migration, func(s *operatorv1alpha1.SourceSpec) {
+			*s = operatorv1alpha1.SourceSpec{S3: &operatorv1alpha1.S3SourceSpec{
+				Endpoint: "https://s3.example", Region: "us-east-1", Bucket: "shop-migrations", Key: "migrations.tar.gz",
+				Format: operatorv1alpha1.HTTPSFormatTarGzip, Path: "db/migrations",
+			}}
+		})}, request: func(*consolev1.SetSourceRequest) {}, says: "spec.artifact of storefront names an S3 source, not an OCI artifact. Nothing was changed."},
 		{name: "another writer's reference", kind: migration, stored: []client.Object{withSource(migration, func(s *operatorv1alpha1.SourceSpec) {
 			s.OCIRef = otherReference
 		})}, request: func(*consolev1.SetSourceRequest) {},

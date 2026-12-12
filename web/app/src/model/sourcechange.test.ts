@@ -56,6 +56,7 @@ describe("sourceChange", () => {
     ["a ConfigMap", SourceKind.CONFIG_MAP],
     ["a Git repository", SourceKind.GIT],
     ["an HTTPS download", SourceKind.HTTPS],
+    ["an S3 object", SourceKind.S3],
     ["a source the console does not know", SourceKind.UNSPECIFIED],
   ])("offers nothing for %s", (_, kind) => {
     expect(sourceChange(schema((s) => (s.source!.kind = kind)))).toBeUndefined()

@@ -66,8 +66,8 @@ var sourceFamilies = map[consolev1.ResourceKind]sourceFamily{
 }
 
 // notOCI says what a spec selects when it is not an OCI artifact, as the
-// operator's plugin reads it: a ConfigMap, Git or HTTPS selection before an
-// OCI reference. It is empty for an OCI source.
+// operator's plugin reads it: a ConfigMap, Git, HTTPS or S3 selection before
+// an OCI reference. It is empty for an OCI source.
 func notOCI(spec operatorv1alpha1.SourceSpec) string {
 	switch {
 	case spec.ConfigMap != nil:
@@ -76,6 +76,8 @@ func notOCI(spec operatorv1alpha1.SourceSpec) string {
 		return "names a Git source, not an OCI artifact"
 	case spec.HTTPS != nil:
 		return "names an HTTPS source, not an OCI artifact"
+	case spec.S3 != nil:
+		return "names an S3 source, not an OCI artifact"
 	case spec.OCIRef != "":
 		return ""
 	default:

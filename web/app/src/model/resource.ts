@@ -31,11 +31,14 @@ export interface ResourceView {
   stages: Stage[]
   attention: Attention[]
   conditions: Condition[]
-  /** The source as requested: an OCI reference, a ConfigMap, a Git repository or an HTTPS URL. */
+  /**
+   * The source as requested: an OCI reference, a ConfigMap, a Git repository,
+   * an HTTPS URL or an S3 object as s3://bucket/key.
+   */
   source: string
   /**
-   * The OCI manifest digest, the digest an HTTPS download is pinned to, or the
-   * digest of the files a ConfigMap or Git source selected.
+   * The OCI manifest digest, the digest an HTTPS download or an S3 object is
+   * pinned to, or the digest of the files a ConfigMap or Git source selected.
    */
   sourceDigest: string
   plan?: {

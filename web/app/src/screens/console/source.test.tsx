@@ -48,6 +48,27 @@ const httpsSchema = waitingSchema((s) => {
   })
 })
 
+const objectDigest = "sha256:7b7b7b7b00000000000000000000000000000000000000000000000055550000"
+const servedVersion = "2fc0e2a7-2c55-42f2-91e4-c557404c3f41"
+
+const s3Schema = (version = "") =>
+  waitingSchema((s) => {
+    s.source = create(SourceSchema, {
+      kind: SourceKind.S3,
+      requested: "s3://acme-releases/app/schema.sql",
+      endpoint: "https://s3.example:9000",
+      region: "eu-central-1",
+      ref: version,
+      format: "File",
+      path: "schema.sql",
+      digest: objectDigest,
+      resolved: objectDigest,
+      resolvedVersion: version || servedVersion,
+      contentDigest: content,
+      resolvedAt: minutesAgo(4),
+    })
+  })
+
 describe("A source with no verification policy", () => {
   it("shows the repository, ref, path and commit of a Git source and the policy it was read under", async () => {
     const { container } = renderConsole("/console/schemas/application/storefront", {
@@ -98,6 +119,62 @@ describe("A source with no verification policy", () => {
     expect(source).not.toHaveTextContent("Snapshot")
     expect(screen.queryByRole("region", { name: "Artifact" })).toBeNull()
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it("shows the object, endpoint and region of an S3 source, the digest it is pinned to and the version read", async () => {
+    const { container } = renderConsole("/console/schemas/application/storefront", {
+      schemas: [s3Schema()],
+    })
+
+    const source = await screen.findByRole("region", { name: "Source" })
+    expect(source).toHaveTextContent("Objects3://acme-releases/app/schema.sql")
+    expect(source).toHaveTextContent("Endpointhttps://s3.example:9000")
+    expect(source).toHaveTextContent("Regioneu-central-1")
+    // The spec names no version: the resolution read the current one, and
+    // the version the server served is the one every operation reads.
+    expect(source).toHaveTextContent("Versioncurrent")
+    expect(source).toHaveTextContent(`Version read${servedVersion}`)
+    expect(source).toHaveTextContent("FormatFile")
+    expect(source).toHaveTextContent("Pathschema.sql")
+    expect(source).toHaveTextContent(`Pinned to${objectDigest}`)
+    expect(source).toHaveTextContent(`Download${objectDigest}`)
+    expect(source).toHaveTextContent(`Content${content}`)
+    expect(source).toHaveTextContent("Source policyNone")
+    expect(source).not.toHaveTextContent("Not verified")
+    expect(source).not.toHaveTextContent("URL")
+    expect(source).not.toHaveTextContent("Snapshot")
+    expect(screen.queryByRole("region", { name: "Artifact" })).toBeNull()
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it("shows the version an S3 source names", async () => {
+    renderConsole("/console/schemas/application/storefront", {
+      schemas: [s3Schema("3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY")],
+    })
+
+    const source = await screen.findByRole("region", { name: "Source" })
+    expect(source).toHaveTextContent("Version3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY")
+    expect(source).not.toHaveTextContent("Versioncurrent")
+  })
+
+  it("names an S3 plan's source as S3", async () => {
+    renderConsole("/approve/application/schema/storefront", {
+      schemas: [s3Schema()],
+      plan: storedPlan((plan) => {
+        plan.contractVersion = 2
+        plan.artifactDigest = ""
+        plan.source = create(PlanSourceSchema, {
+          kind: SourceKind.S3,
+          revision: "sha256:2b82",
+          contentDigest: content,
+        })
+      }),
+    })
+
+    const bound = await screen.findByRole("region", { name: "Bound to" })
+    expect(bound).toHaveTextContent("SourceS3, content")
+    expect(bound).not.toHaveTextContent("An unknown source")
+    expect(bound).not.toHaveTextContent("Artifact")
   })
 
   it("names an HTTPS plan's source as HTTPS", async () => {

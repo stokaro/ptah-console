@@ -268,6 +268,7 @@ const (
 	SourceKind_SOURCE_KIND_CONFIG_MAP  SourceKind = 2
 	SourceKind_SOURCE_KIND_GIT         SourceKind = 3
 	SourceKind_SOURCE_KIND_HTTPS       SourceKind = 4
+	SourceKind_SOURCE_KIND_S3          SourceKind = 5
 )
 
 // Enum value maps for SourceKind.
@@ -278,6 +279,7 @@ var (
 		2: "SOURCE_KIND_CONFIG_MAP",
 		3: "SOURCE_KIND_GIT",
 		4: "SOURCE_KIND_HTTPS",
+		5: "SOURCE_KIND_S3",
 	}
 	SourceKind_value = map[string]int32{
 		"SOURCE_KIND_UNSPECIFIED": 0,
@@ -285,6 +287,7 @@ var (
 		"SOURCE_KIND_CONFIG_MAP":  2,
 		"SOURCE_KIND_GIT":         3,
 		"SOURCE_KIND_HTTPS":       4,
+		"SOURCE_KIND_S3":          5,
 	}
 )
 
@@ -1273,7 +1276,9 @@ func (x *GitOps) GetApplication() string {
 // For an HTTPS source, requested is the URL, path what the download selects
 // and format how it carries the files, digest is the SHA-256 the spec pins the
 // download to, and resolved the SHA-256 of the download the last resolution
-// read. A ConfigMap, Git or HTTPS source has no verification policy, so
+// read. An S3 source reads the same way, with s3://bucket/key as requested,
+// the endpoint and region beside it, and the version the spec names, if any,
+// as ref. A ConfigMap, Git, HTTPS or S3 source has no verification policy, so
 // verified stays false; content_digest is the digest of the selected files.
 type Source struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1292,10 +1297,18 @@ type Source struct {
 	// source replaces. A schema's requested is the reference the operator last
 	// resolved, until it observes a change.
 	SpecReference string `protobuf:"bytes,12,opt,name=spec_reference,json=specReference,proto3" json:"spec_reference,omitempty"`
-	// For an HTTPS source, File, TarGzip or Zip.
-	Format        string `protobuf:"bytes,13,opt,name=format,proto3" json:"format,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// For an HTTPS or S3 source, File, TarGzip or Zip.
+	Format string `protobuf:"bytes,13,opt,name=format,proto3" json:"format,omitempty"`
+	// For an S3 source, the S3 API's address the request goes to.
+	Endpoint string `protobuf:"bytes,14,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+	// For an S3 source, the region a request is signed for.
+	Region string `protobuf:"bytes,15,opt,name=region,proto3" json:"region,omitempty"`
+	// For an S3 source, the object version every operation reads, as the last
+	// resolution bound it: the one the spec names, or the one the server
+	// served. A bucket that keeps no versions leaves it empty.
+	ResolvedVersion string `protobuf:"bytes,16,opt,name=resolved_version,json=resolvedVersion,proto3" json:"resolved_version,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Source) Reset() {
@@ -1419,8 +1432,29 @@ func (x *Source) GetFormat() string {
 	return ""
 }
 
-// SourcePolicy is the source policy a ConfigMap, Git or HTTPS source names,
-// and the one its last resolution was checked against.
+func (x *Source) GetEndpoint() string {
+	if x != nil {
+		return x.Endpoint
+	}
+	return ""
+}
+
+func (x *Source) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *Source) GetResolvedVersion() string {
+	if x != nil {
+		return x.ResolvedVersion
+	}
+	return ""
+}
+
+// SourcePolicy is the source policy a ConfigMap, Git, HTTPS or S3 source
+// names, and the one its last resolution was checked against.
 type SourcePolicy struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1481,8 +1515,8 @@ func (x *SourcePolicy) GetDigest() string {
 	return ""
 }
 
-// PlanSource is what a plan computed from a ConfigMap, Git or HTTPS source is
-// bound to, in place of an artifact digest.
+// PlanSource is what a plan computed from a ConfigMap, Git, HTTPS or S3
+// source is bound to, in place of an artifact digest.
 type PlanSource struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          SourceKind             `protobuf:"varint,1,opt,name=kind,proto3,enum=ptah.console.v1.SourceKind" json:"kind,omitempty"`
@@ -4787,7 +4821,7 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"controller\x18\x01 \x01(\tR\n" +
 	"controller\x12 \n" +
-	"\vapplication\x18\x02 \x01(\tR\vapplication\"\xe4\x03\n" +
+	"\vapplication\x18\x02 \x01(\tR\vapplication\"\xc3\x04\n" +
 	"\x06Source\x12\x1c\n" +
 	"\trequested\x18\x01 \x01(\tR\trequested\x12\x1a\n" +
 	"\bresolved\x18\x02 \x01(\tR\bresolved\x12\x16\n" +
@@ -4804,7 +4838,10 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	" \x01(\tR\rcontentDigest\x125\n" +
 	"\x06policy\x18\v \x01(\v2\x1d.ptah.console.v1.SourcePolicyR\x06policy\x12%\n" +
 	"\x0espec_reference\x18\f \x01(\tR\rspecReference\x12\x16\n" +
-	"\x06format\x18\r \x01(\tR\x06format\"L\n" +
+	"\x06format\x18\r \x01(\tR\x06format\x12\x1a\n" +
+	"\bendpoint\x18\x0e \x01(\tR\bendpoint\x12\x16\n" +
+	"\x06region\x18\x0f \x01(\tR\x06region\x12)\n" +
+	"\x10resolved_version\x18\x10 \x01(\tR\x0fresolvedVersion\"L\n" +
 	"\fSourcePolicy\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03uid\x18\x02 \x01(\tR\x03uid\x12\x16\n" +
@@ -5159,14 +5196,15 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x1dATTENTION_KIND_UNRESOLVED_RUN\x10\x05\x12\x18\n" +
 	"\x14ATTENTION_KIND_DRIFT\x10\x06\x12\x1c\n" +
 	"\x18ATTENTION_KIND_SUSPENDED\x10\a\x12\x1f\n" +
-	"\x1bATTENTION_KIND_STALE_STATUS\x10\b*\x86\x01\n" +
+	"\x1bATTENTION_KIND_STALE_STATUS\x10\b*\x9a\x01\n" +
 	"\n" +
 	"SourceKind\x12\x1b\n" +
 	"\x17SOURCE_KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fSOURCE_KIND_OCI\x10\x01\x12\x1a\n" +
 	"\x16SOURCE_KIND_CONFIG_MAP\x10\x02\x12\x13\n" +
 	"\x0fSOURCE_KIND_GIT\x10\x03\x12\x15\n" +
-	"\x11SOURCE_KIND_HTTPS\x10\x04*\x9a\x01\n" +
+	"\x11SOURCE_KIND_HTTPS\x10\x04\x12\x12\n" +
+	"\x0eSOURCE_KIND_S3\x10\x05*\x9a\x01\n" +
 	"\tSqlAccess\x12\x1a\n" +
 	"\x16SQL_ACCESS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14SQL_ACCESS_AVAILABLE\x10\x01\x12\x1a\n" +

@@ -22,7 +22,7 @@ export interface SourceChange {
 
 /**
  * The change of source a resource offers, or nothing for one whose source is
- * a ConfigMap, Git or HTTPS: moving to an artifact also names the
+ * a ConfigMap, Git, HTTPS or S3: moving to an artifact also names the
  * verification policy it is held to, which is an edit of the resource.
  */
 export function sourceChange(resource: ResourceView): SourceChange | undefined {
