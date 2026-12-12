@@ -2,9 +2,9 @@ package model
 
 import (
 	"fmt"
+	"strings"
 
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
@@ -98,25 +98,37 @@ func Schema(schema *operatorv1alpha1.PtahSchema) *consolev1.Schema {
 	return out
 }
 
-// urlSecret names the Secret key a target reads its connection URL from. A
-// target that reads it from a SecretProviderClass has no Secret, and its
-// Target names none.
-func urlSecret(out *consolev1.Target, from *corev1.SecretKeySelector) *consolev1.Target {
-	if from != nil {
-		out.SecretName = from.Name
-		out.SecretKey = from.Key
+// urlFrom names where a target reads its connection URL from: a Secret key,
+// or an object a SecretProviderClass writes. The console reads neither.
+func urlFrom(out *consolev1.Target, spec operatorv1alpha1.DatabaseTargetSpec) *consolev1.Target {
+	if from := spec.URLFrom; from != nil {
+		out.SecretName, out.SecretKey = from.Name, from.Key
+	}
+	if class := spec.URLFromSecretProviderClass; class != nil {
+		out.SecretProviderClass = &consolev1.SecretProviderClassObject{Name: class.Name, ObjectName: class.ObjectName}
 	}
 	return out
 }
 
+// urlHolder is what holds a target's connection URL, in words: as the
+// subject of a sentence, and as the place a URL is put back in. That is the
+// URL Secret, or the store behind the target's SecretProviderClass.
+func urlHolder(spec operatorv1alpha1.DatabaseTargetSpec) (subject, place string) {
+	if class := spec.URLFromSecretProviderClass; class != nil {
+		store := "the store behind SecretProviderClass " + class.Name
+		return store, store
+	}
+	return "the URL Secret", "the Secret"
+}
+
 func schemaTarget(schema *operatorv1alpha1.PtahSchema) *consolev1.Target {
 	target := schema.Status.Target
-	out := urlSecret(&consolev1.Target{
+	out := urlFrom(&consolev1.Target{
 		Engine:               string(schema.Spec.Target.Engine),
 		LastObservedAt:       timestamp(target.LastObservedAt),
 		HighestDriftSeverity: target.HighestDriftSeverity,
 		DriftFindingCount:    target.DriftFindingCount,
-	}, schema.Spec.Target.URLFrom)
+	}, schema.Spec.Target)
 	if realm := schema.Spec.Target.RealmRef; realm != nil {
 		out.Realm = realm.Name
 	}
@@ -165,7 +177,7 @@ func schemaStages(schema *operatorv1alpha1.PtahSchema, c conditions) []*consolev
 		schemaPlan(status, c, inSync),
 		schemaApprove(status, c, inSync),
 		schemaApply(status, c, inSync, outcomeUnknown(schema, c)),
-		schemaVerify(status, c, inSync, proofTargetMoved(schema, c)),
+		schemaVerify(status, c, inSync, proofTargetMoved(schema, c), schema.Spec.Target),
 	}
 }
 
@@ -265,13 +277,16 @@ func schemaApply(status operatorv1alpha1.PtahSchemaStatus, c conditions, inSync,
 	}
 }
 
-func schemaVerify(status operatorv1alpha1.PtahSchemaStatus, c conditions, inSync, targetMoved bool) *consolev1.Stage {
+func schemaVerify(status operatorv1alpha1.PtahSchemaStatus, c conditions, inSync, targetMoved bool,
+	target operatorv1alpha1.DatabaseTargetSpec,
+) *consolev1.Stage {
 	switch {
 	case inSync:
 		return stage(StageVerify, consolev1.StageState_STAGE_STATE_DONE, "a fresh read shows no differences")
 	case targetMoved:
+		holder, _ := urlHolder(target)
 		return stage(StageVerify, consolev1.StageState_STAGE_STATE_WAITING,
-			"the URL Secret names another database than the one the Apply was planned for")
+			holder+" names another database than the one the Apply was planned for")
 	case status.Phase == operatorv1alpha1.PhaseVerifyingConvergence ||
 		c.reason(operatorv1alpha1.ConditionReady) == "VerifyingConvergence":
 		return stage(StageVerify, consolev1.StageState_STAGE_STATE_ACTIVE, "")
@@ -435,12 +450,13 @@ func schemaFailure(schema *operatorv1alpha1.PtahSchema, c conditions) *consolev1
 			"An Apply ended without proof of whether it changed the database. The resource is being deleted, so nothing will establish what it did.",
 			"The operator does not read the database again for a resource it is deleting. Read the database to learn what the Apply changed; there is nothing to retry from the console.")
 	case proofTargetMoved(schema, c):
+		holder, place := urlHolder(schema.Spec.Target)
 		return attention(consolev1.AttentionKind_ATTENTION_KIND_BLOCKED,
-			"The URL Secret now names another database than the one the last Apply was planned for, so no read can say what that Apply did.",
-			fmt.Sprintf("Put the first URL back in the Secret and the next read finishes the proof. If the move was the point, "+
+			strings.ToUpper(holder[:1])+holder[1:]+" now names another database than the one the last Apply was planned for, so no read can say what that Apply did.",
+			fmt.Sprintf("Put the first URL back in %s and the next read finishes the proof. If the move was the point, "+
 				"give the proof up with kubectl ptah settle schema/%s -n %s: the next plan then binds the new database, and "+
 				"under apply: Always it applies without an approval unless it is destructive or changes privileges.",
-				schema.Name, schema.Namespace))
+				place, schema.Name, schema.Namespace))
 	case outcomeUnknown(schema, c):
 		return attention(consolev1.AttentionKind_ATTENTION_KIND_OUTCOME_UNKNOWN,
 			"An Apply ended without proof of whether it changed the database.",

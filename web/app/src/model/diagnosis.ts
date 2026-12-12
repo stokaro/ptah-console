@@ -62,7 +62,8 @@ export interface Related {
 
 /**
  * The objects the status names, as names only: the console reads none of
- * them here, and a Secret is named by its key, never read.
+ * them here. A Secret is named by its key and a SecretProviderClass by the
+ * object it writes, and neither is read.
  */
 export function relatedResources(resource: ResourceView): Related[] {
   const related: Related[] = []
@@ -122,6 +123,13 @@ export function relatedResources(resource: ResourceView): Related[] {
       kind: "Secret",
       name: target.secretName,
       note: `key ${target.secretKey}; the console never reads it`,
+    })
+  }
+  if (target?.secretProviderClass?.name) {
+    related.push({
+      kind: "SecretProviderClass",
+      name: target.secretProviderClass.name,
+      note: `object ${target.secretProviderClass.objectName}; the console never reads it`,
     })
   }
   if (target?.realm) {

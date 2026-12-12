@@ -43,7 +43,7 @@ OpenID Connect.
 
 - No Secret's value, ever. The console reads no Secret, no ConfigMap of the
   operator's and no `PtahResultRecord`; it shows a database Secret by name
-  only.
+  only, and a SecretProviderClass by its name and the object it writes.
 - Sessions in the memory of the one process: an opaque cookie,
   `HttpOnly`, `SameSite=Strict`, host-only, and in hosted mode `Secure` with
   the `__Host-` prefix. A session ends after 30 minutes without an action, 8

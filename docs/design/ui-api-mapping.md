@@ -11,7 +11,8 @@ All operator kinds are in the group `operator.ptah.run`, version `v1alpha1`.
 
 Secrets, `PtahResultRecord` objects, ConfigMaps, `PtahRealm` objects, Leases
 and status subresources, whatever RBAC allows. A target is shown by its Secret
-reference, name and key, and never by its content. A plan's SQL is read only
+reference, name and key, or by its SecretProviderClass and the object the
+class writes the URL to, and never by its content. A plan's SQL is read only
 from `PtahSchemaPlanChunk` objects through the operator's `pkg/planread`, never
 from the ConfigMaps the operator projects for an Apply.
 
@@ -270,7 +271,7 @@ what the journal and the decisions record of it, and approves nothing from it.
 | Every Job the status names, by its own conditions, and its first failed container | `jobs`, `pods`, as on call | get, list |
 | A log excerpt, asked for only by an identity RBAC lets read logs | `pods/log` | get |
 | What the database was last found to be: a fresh read still due, drift from the last read, or the migration history | the resource's status | get |
-| The objects the status names, by name: plans, the approval, Jobs, the source, the Secret by its key, the realm | the resource's status | get |
+| The objects the status names, by name: plans, the approval, Jobs, the source, the Secret by its key or the SecretProviderClass by its object, the realm | the resource's status | get |
 | Failure causes by operation and reason, and runs by where they stopped | the resource's `status.journal` | get |
 | Events about the resource | `events` for its UID | list with a field selector |
 
@@ -279,8 +280,9 @@ question: what runs now and what a person may do about it. Its next steps are
 the attention the status raises, the plan review while a plan waits, and the
 acknowledgment of a run nobody can settle; it offers no retry, rollback or
 force, because the operator has none. The Secret the target names stays a
-name and a key. Failure causes count what the journal keeps and say from when
-it is complete; a resource whose operator keeps no journal shows none.
+name and a key, and a SecretProviderClass a name and an object. Failure causes
+count what the journal keeps and say from when it is complete; a resource
+whose operator keeps no journal shows none.
 
 ## Full console: execution and history
 

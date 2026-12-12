@@ -267,7 +267,10 @@ message DriftFinding {
   string severity = 3;
 }
 
-// Target is the database a resource manages, by reference only.
+// Target is the database a resource manages, by reference only. Its
+// connection URL comes from a Secret key, which secret_name and secret_key
+// name, or from an object a SecretProviderClass writes, which
+// secret_provider_class names. The other is empty.
 message Target {
   string engine = 1;
   string secret_name = 2;
@@ -281,6 +284,17 @@ message Target {
   // desired schema declares and the database holds. An operator before 0.2.8,
   // or an executor that does not count, publishes none.
   repeated ObjectCount inventory = 9;
+  // The SecretProviderClass the connection URL comes from, when no Secret
+  // holds it.
+  SecretProviderClassObject secret_provider_class = 10;
+}
+
+// SecretProviderClassObject is one object a SecretProviderClass of the
+// Secrets Store CSI driver writes: the class, in the resource's namespace,
+// and the file the driver writes the value to. The console reads neither.
+message SecretProviderClassObject {
+  string name = 1;
+  string object_name = 2;
 }
 
 // ObjectCount counts one kind of object on both sides of an observation. The
