@@ -91,7 +91,7 @@ test("a viewer follows releases, sees a plan without its SQL, and nothing of ano
     "The plan's manifest is shown; its SQL is not granted, and no approval is offered."
   )
 
-  await page.getByRole("link", { name: "Ptah Console, home" }).click()
+  await page.getByRole("link", { name: "Ptah focus, home" }).click()
   await page.getByRole("link", { name: "Developer" }).click()
   const releases = page.getByRole("list", { name: "Releases" })
   const inventory = releases.getByRole("listitem").filter({ hasText: "inventory" })
@@ -573,7 +573,7 @@ test("an outcome nobody can prove is settled by an acknowledgment, not a retry",
   await expect(dialog.getByText("Acknowledgment admitted")).toBeVisible({ timeout: 30_000 })
   await expect(dialog.getByText(`Recorded by admission as ${approver}`)).toBeVisible()
   await dialog.getByRole("button", { name: "Close" }).click()
-  await page.getByRole("link", { name: "Ptah Console, home" }).click()
+  await page.getByRole("link", { name: "Ptah focus, home" }).click()
   await page.getByRole("link", { name: "On call" }).click()
   await lab.skip(() =>
     expect(page.getByRole("link", { name: "Unresolved run: deliveries" })).toHaveCount(0, {
@@ -652,7 +652,7 @@ test("a run whose Job was taken away is unknown until acknowledged, and an API o
   await expect(dialog.getByText("Acknowledgment admitted")).toBeVisible({ timeout: 30_000 })
   await expect(dialog.getByText(`Recorded by admission as ${approver}`)).toBeVisible()
   await dialog.getByRole("button", { name: "Close" }).click()
-  await page.getByRole("link", { name: "Ptah Console, home" }).click()
+  await page.getByRole("link", { name: "Ptah focus, home" }).click()
   await page.getByRole("link", { name: "Developer" }).click()
   const progress = page.getByRole("list", { name: "Progress of reports" })
   await lab.skip(() =>

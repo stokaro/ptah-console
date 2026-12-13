@@ -12,7 +12,7 @@ export function Wordmark({ caption = "focus" }: WordmarkProps) {
         className="size-[30px] rounded-[9px] bg-linear-135 from-pri to-teal"
       />
       <span className="flex flex-col leading-none">
-        <span className="font-display text-[19px] font-bold tracking-[-0.04em]">ptah</span>
+        <span className="font-display text-[19px] font-bold tracking-[-0.04em]">ptah</span>{" "}
         <span className="mt-1 font-mono text-[9px] font-medium tracking-[0.18em] text-mute uppercase">
           {caption}
         </span>

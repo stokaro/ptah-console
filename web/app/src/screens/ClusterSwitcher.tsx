@@ -31,14 +31,15 @@ export function ClusterSwitcher() {
     return null
   }
   const current = connection ? channelTone(connection) : { tone: "unk" as Tone, label: "unknown" }
+  const shown = connection ? connectionName(connection) : uid
   return (
     <Menu.Root>
       <Menu.Trigger
-        aria-label={`Cluster: ${connection ? connectionName(connection) : "unknown"}, ${current.label}. Choose another`}
+        aria-label={`Cluster: ${shown}, ${current.label}. Choose another`}
         className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-line bg-card px-2.5 text-xs font-medium text-fg"
       >
         <StatusGlyph tone={current.tone} size={20} label={current.label} />
-        <span className="font-mono">{connection ? connectionName(connection) : uid}</span>
+        <span className="font-mono">{shown}</span>
         <span aria-hidden="true" className="text-mute">
           ▾
         </span>
