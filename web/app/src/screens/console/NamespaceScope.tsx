@@ -25,6 +25,12 @@ export function NamespaceScopeChip() {
   const readable = scope.scope.readable
   const shown = scope.namespaces
   const label = shown.length === 1 ? shown[0] : `${shown.length} of ${readable.length}`
+  // The name starts with what the chip shows, so a person who says what they
+  // see reaches it, and then says how many of the readable ones that is.
+  const chipName =
+    shown.length === 1
+      ? `Namespaces: ${label}, 1 of ${readable.length} readable shown. Choose`
+      : `Namespaces: ${label} readable shown. Choose`
   const chosen = readable.filter((name) => draft.has(name)).length
   return (
     <Popover.Root
@@ -37,10 +43,10 @@ export function NamespaceScopeChip() {
       }}
     >
       <Popover.Trigger
-        aria-label={`Namespaces: ${shown.length} of ${readable.length} readable shown. Choose`}
+        aria-label={chipName}
         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-line bg-card px-2.5 text-xs text-fg"
       >
-        <span className="text-mute">namespaces</span>
+        <span className="text-mute">namespaces</span>{" "}
         <b className="font-mono font-semibold">{label}</b>
         <span aria-hidden="true" className="text-mute">
           ▾

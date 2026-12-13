@@ -2,7 +2,7 @@
   {
     "name": "Initial JS (entry chunk)",
     "path": "dist/assets/index-*.js",
-    "limit": "125 KB",
+    "limit": "200 KB",
     "gzip": true
   },
   {

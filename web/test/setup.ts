@@ -3,6 +3,7 @@ import { cleanup, configure } from "@testing-library/react"
 import { toHaveNoViolations } from "jest-axe"
 import { afterEach, expect } from "vitest"
 
+import "./canvas"
 import { settleRouters } from "./routers"
 
 expect.extend(toHaveNoViolations)

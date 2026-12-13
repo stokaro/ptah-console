@@ -107,7 +107,7 @@ function Frame({ hosted, openPalette }: { hosted: boolean; openPalette: () => vo
     <div className="flex min-h-screen flex-col md:flex-row">
       {/* One navigation: a strip across the top on a phone, a sidebar on a wider screen. */}
       <aside className="flex flex-wrap items-center gap-3 border-b border-line bg-[color-mix(in_oklab,var(--card)_55%,var(--bg))] px-4 py-2.5 md:sticky md:top-0 md:h-screen md:w-[248px] md:flex-none md:flex-col md:flex-nowrap md:items-stretch md:gap-5 md:overflow-y-auto md:border-r md:border-b-0 md:px-3.5 md:py-4">
-        <Link to="/console" aria-label="Ptah Console, full console" className="px-1.5 text-fg">
+        <Link to="/console" aria-label="Ptah console, overview" className="px-1.5 text-fg">
           <Wordmark caption="console" />
         </Link>
         <ConsoleNav />
@@ -211,7 +211,7 @@ function ConsoleNav() {
                 }}
               >
                 <Icon name={page.icon} className="text-mute" />
-                <span className="flex-auto">{page.label}</span>
+                <span className="flex-auto">{page.label}</span>{" "}
                 {count === undefined ? null : (
                   <span
                     className={`font-mono text-[11px] ${page.counts === "attention" && count > 0 ? "text-amber" : "text-mute"}`}

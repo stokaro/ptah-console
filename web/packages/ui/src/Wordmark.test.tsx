@@ -13,6 +13,30 @@ describe("Wordmark", () => {
     expect(await axe(container)).toHaveNoViolations()
   })
 
+  it("reads as the name and the caption apart, which a link's label can start with", async () => {
+    const { container } = render(
+      <a href="/" aria-label="Ptah focus, home">
+        <Wordmark caption="focus" />
+      </a>
+    )
+
+    expect(screen.getByRole("link", { name: "Ptah focus, home" })).toHaveTextContent("ptah focus")
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it("fails the audit inside a link whose label leaves its text out", async () => {
+    const { container } = render(
+      <a href="/" aria-label="Ptah Console, home">
+        <Wordmark caption="focus" />
+      </a>
+    )
+
+    const results = await axe(container)
+    expect(results.violations.map((violation) => violation.id)).toEqual([
+      "label-content-name-mismatch",
+    ])
+  })
+
   it("renders a caption as text, never as markup", () => {
     const { container } = render(<Wordmark caption="<script>alert(1)</script>" />)
 

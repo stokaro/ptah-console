@@ -106,17 +106,21 @@ image() {
 	lab_docker kind load docker-image "$IMAGE" --name "$E2E_KIND_CLUSTER_NAME" >/dev/null
 }
 
-# secrets issues the console a certificate for localhost and writes the
+# secrets issues the console a certificate for localhost, once, and writes the
 # passwords of the accounts on record.
 secrets() {
 	admin create namespace "$CONSOLE_NS" --dry-run=client -o yaml | admin apply -f - >/dev/null
-	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
-		-subj /CN=localhost -addext subjectAltName=DNS:localhost \
-		-keyout "$OUT_DIR/hosted-tls.key" -out "$OUT_DIR/hosted-tls.crt" 2>/dev/null
-	admin -n "$CONSOLE_NS" create secret tls ptah-console-tls \
-		--cert="$OUT_DIR/hosted-tls.crt" --key="$OUT_DIR/hosted-tls.key" --dry-run=client -o yaml |
-		admin apply -f - >/dev/null
-	rm -f "$OUT_DIR/hosted-tls.key"
+	# A console that is running keeps the certificate it serves, and the runner
+	# trusts the one on record, so a second up must not issue another.
+	if [ ! -s "$OUT_DIR/hosted-tls.crt" ] || ! admin -n "$CONSOLE_NS" get secret ptah-console-tls >/dev/null 2>&1; then
+		openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+			-subj /CN=localhost -addext subjectAltName=DNS:localhost \
+			-keyout "$OUT_DIR/hosted-tls.key" -out "$OUT_DIR/hosted-tls.crt" 2>/dev/null
+		admin -n "$CONSOLE_NS" create secret tls ptah-console-tls \
+			--cert="$OUT_DIR/hosted-tls.crt" --key="$OUT_DIR/hosted-tls.key" --dry-run=client -o yaml |
+			admin apply -f - >/dev/null
+		rm -f "$OUT_DIR/hosted-tls.key"
+	fi
 	passwords
 }
 
@@ -138,11 +142,17 @@ install() {
 	forward
 }
 
+# up is the hosted rows' beforeAll, and Playwright runs that again in the new
+# worker it starts after a row fails. The console reads the passwords when its
+# Pod starts and an upgrade with the same values does not replace the Pod, so
+# a second up keeps the passwords on record rather than issuing new ones the
+# running console never reads.
 up() {
 	image
 	say 'issuing the console a certificate for localhost'
-	new_password author
-	new_password approver
+	for up_account in author approver; do
+		[ -s "$OUT_DIR/hosted-$up_account.password" ] || new_password "$up_account"
+	done
 	secrets
 
 	say "installing the chart for $NAMESPACE"
