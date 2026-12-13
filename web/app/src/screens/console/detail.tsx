@@ -418,6 +418,28 @@ function selectionFacts(source: Source): [string, ReactNode][] {
   }
 }
 
+/** Where a target's connection URL comes from, by name only. */
+function AddressFrom({ target }: { target?: Target }) {
+  const store = target?.secretProviderClass
+  if (store?.name) {
+    return (
+      <span>
+        SecretProviderClass <code className="font-mono text-xs">{store.name}</code>, object{" "}
+        <code className="font-mono text-xs">{store.objectName}</code>
+      </span>
+    )
+  }
+  if (target?.secretName) {
+    return (
+      <span>
+        Secret <code className="font-mono text-xs">{target.secretName}</code>, key{" "}
+        <code className="font-mono text-xs">{target.secretKey}</code>
+      </span>
+    )
+  }
+  return <span className="text-mute">–</span>
+}
+
 /**
  * The source policy a source names, and the digest of the one its last
  * resolution was checked against. A policy named and not read yet has no
@@ -440,8 +462,9 @@ function SourcePolicyFact({ policy }: { policy?: SourcePolicy }) {
 }
 
 /**
- * The database by reference: its engine and the Secret and key that hold its
- * address, never the address. Drift is what the last read of it found.
+ * The database by reference: its engine and where its address comes from, the
+ * Secret and key or the SecretProviderClass and the object it writes, never
+ * the address. Drift is what the last read of it found.
  */
 export function TargetCard({ target, now }: { target?: Target; now: Date }) {
   const findings = target?.driftFindings ?? []
@@ -451,17 +474,7 @@ export function TargetCard({ target, now }: { target?: Target; now: Date }) {
       <Facts
         rows={[
           ["Engine", target?.engine || <span className="text-mute">–</span>],
-          [
-            "Address from",
-            target?.secretName ? (
-              <span>
-                Secret <code className="font-mono text-xs">{target.secretName}</code>, key{" "}
-                <code className="font-mono text-xs">{target.secretKey}</code>
-              </span>
-            ) : (
-              <span className="text-mute">–</span>
-            ),
-          ],
+          ["Address from", <AddressFrom key="a" target={target} />],
           ["Realm", target?.realm || <span className="text-mute">none</span>],
           ["Last read", <When key="o" at={target?.lastObservedAt} now={now} />],
         ]}

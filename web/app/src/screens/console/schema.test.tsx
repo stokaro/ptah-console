@@ -94,6 +94,29 @@ describe("Schema detail", () => {
     expect(within(target).queryByRole("table")).toBeNull()
   })
 
+  it("names the SecretProviderClass and the object a target's address comes from", async () => {
+    const { container } = renderConsole("/console/schemas/application/storefront", {
+      schemas: [
+        waitingSchema((s) => {
+          s.target = create(TargetSchema, {
+            engine: "PostgreSQL",
+            secretProviderClass: { name: "e2e-store-orders", objectName: "orders-url" },
+          })
+        }),
+      ],
+    })
+
+    const target = await screen.findByRole("region", { name: "Target" })
+    expect(target).toHaveTextContent(
+      "Address fromSecretProviderClass e2e-store-orders, object orders-url"
+    )
+    // No Secret holds the URL, and the card names none, nor a dash.
+    expect(target).not.toHaveTextContent("Secret e2e-store-orders")
+    expect(target).not.toHaveTextContent("Address from–")
+    expect(target).not.toHaveTextContent("key")
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
   it("says nothing about drift before the first read", async () => {
     renderConsole("/console/schemas/application/storefront", { schemas: [waitingSchema()] })
 

@@ -38,7 +38,7 @@ func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 		ApplyPolicy:        string(migration.Spec.Policy.Apply),
 		Conditions:         toConditions(status.Conditions),
 		Source:             migrationSource(migration, c),
-		Target:             urlSecret(&consolev1.Target{Engine: string(migration.Spec.Target.Engine)}, migration.Spec.Target.URLFrom),
+		Target:             urlFrom(&consolev1.Target{Engine: string(migration.Spec.Target.Engine)}, migration.Spec.Target),
 		NextReconciliation: timestamp(status.NextReconciliationTime),
 		Gitops:             gitOps(migration.ObjectMeta),
 		SpecYaml:           specYAML(migration.Spec),

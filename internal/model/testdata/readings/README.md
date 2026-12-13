@@ -19,6 +19,7 @@ the table.
 | `uncertain-migration-retained-claim.json` | Two PtahMigration statuses, MySQL and PostgreSQL, `Blocked` with reason `ApplyOutcomeUnknown` on a run nobody accounted for. |
 | `https-ca-pin-recovered-schema.json` | The status of a PtahSchema with an HTTPS source whose download matched its digest, its plan waiting for an approval. |
 | `s3-ca-pin-recovered-schema.json` | The status of a PtahSchema with an S3 source whose object matched its digest at the version the server served, its plan waiting for an approval. |
+| `secret-store-target-refused-schema.json` | A PtahSchema whose target reads its URL from a SecretProviderClass, its Observe refused because the class writes no object under the name the target reads. |
 
 The three `deliveries` readings were recorded by watching the object in the
 console's acceptance lab on October 24, 2026: Kubernetes 1.37.0, operator
@@ -51,3 +52,11 @@ resolved.
 the Ptah v0.35.2 executor and a MinIO endpoint. It is a status alone, like the
 HTTPS one: the spec it resolved named no object version, and the test
 supplies that spec.
+
+`secret-store-target-refused-schema.json` is copied unchanged from the
+operator's `testdata/e2e/readings` at the tag v0.2.21, which the console
+requires. The `secret-provider-class` row of its data plane printed it on
+December 12, 2026, on Kubernetes 1.36.4 with the Ptah v0.35.2 executor, while
+the class `e2e-store-orders` wrote the URL as `orders` and the schema read
+`orders-url`. It holds the generation and the status: the test takes the
+spec's target from the target the operation bound.

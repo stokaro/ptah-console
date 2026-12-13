@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -580,6 +581,30 @@ func TestASchemaStoppedOnAMovedTargetWaitsForAPerson(t *testing.T) {
 			c.Assert(verify.GetDetail(), qt.Contains, "the URL Secret names another database")
 		})
 	}
+}
+
+// A target whose URL comes from a SecretProviderClass has no Secret to put
+// the first URL back in: the store behind the class holds it, and the stop
+// says so.
+func TestAMovedTargetReadFromASecretProviderClassNamesTheStore(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	schema := stoppedOnAMovedTarget(operatorv1alpha1.PendingObservationApplySucceeded)
+	schema.Spec.Target.URLFromSecretProviderClass = &operatorv1alpha1.SecretProviderClassObjectSelector{
+		Name: "storefront-vault", ObjectName: "url",
+	}
+
+	out := model.Schema(schema)
+
+	c.Assert(kinds(out.GetAttention()), qt.DeepEquals, []consolev1.AttentionKind{blockedKind})
+	attention := out.GetAttention()[0]
+	c.Assert(attention.GetReason(), qt.Equals, "The store behind SecretProviderClass storefront-vault now names another database "+
+		"than the one the last Apply was planned for, so no read can say what that Apply did.")
+	c.Assert(attention.GetNextStep(), qt.Matches,
+		regexp.QuoteMeta("Put the first URL back in the store behind SecretProviderClass storefront-vault and the next read finishes the proof.")+".*")
+	c.Assert(attention.GetReason()+attention.GetNextStep(), qt.Not(qt.Contains), "Secret ")
+	c.Assert(out.GetStages()[4].GetDetail(), qt.Equals,
+		"the store behind SecretProviderClass storefront-vault names another database than the one the Apply was planned for")
 }
 
 // The stop is read from the failure's reason with the proof still owed. A

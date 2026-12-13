@@ -130,6 +130,24 @@ describe("Related resources", () => {
     ])
   })
 
+  it("names a SecretProviderClass by the object it writes, and no Secret", () => {
+    const schema = fromSchema(
+      create(SchemaSchema, {
+        target: {
+          engine: "PostgreSQL",
+          secretProviderClass: { name: "e2e-store-orders", objectName: "orders-url" },
+        },
+      })
+    )
+    expect(relatedResources(schema)).toEqual([
+      {
+        kind: "SecretProviderClass",
+        name: "e2e-store-orders",
+        note: "object orders-url; the console never reads it",
+      },
+    ])
+  })
+
   it("names a plan that is both current and applied once", () => {
     const schema = fromSchema(
       create(SchemaSchema, {

@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
+	"google.golang.org/protobuf/testing/protocmp"
 	corev1 "k8s.io/api/core/v1"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -685,31 +686,45 @@ func TestTheTargetCarriesTheSecretReferenceOnly(t *testing.T) {
 	} {
 		c.Assert(target.GetSecretName(), qt.Equals, "storefront-database", qt.Commentf(name))
 		c.Assert(target.GetSecretKey(), qt.Equals, "url", qt.Commentf(name))
+		c.Assert(target.GetSecretProviderClass(), qt.IsNil, qt.Commentf(name))
 		c.Assert(target.GetEngine(), qt.Equals, "PostgreSQL", qt.Commentf(name))
 	}
 }
 
-// A target that reads its URL from a SecretProviderClass has no Secret, and
-// the console names none rather than failing on the empty reference.
-func TestATargetReadFromASecretProviderClassNamesNoSecret(t *testing.T) {
+// A schema whose target reads its URL from a SecretProviderClass, as the
+// operator's secret-provider-class row read it while the class wrote the URL
+// under another name: an Observe on its second attempt, refused with the
+// runner's missing_target sentence. The reading is a status, so the spec's
+// target is the one the operation bound. The target names the class and the
+// object, and no Secret; a console that read urlFrom alone named nothing
+// there, and its page showed a dash where the address comes from.
+func TestATargetReadFromASecretProviderClassNamesTheClassAndTheObject(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	from := &operatorv1alpha1.SecretProviderClassObjectSelector{Name: "storefront-vault", ObjectName: "url"}
-	schema := schemaWith()
-	schema.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
-	schema.Spec.Target.URLFromSecretProviderClass = from
+	var schema operatorv1alpha1.PtahSchema
+	reading(t, "secret-store-target-refused-schema.json", &schema)
+	bound := schema.Status.ActiveOperation.Target
+	c.Assert(bound.URLFrom, qt.IsNil)
+	c.Assert(bound.URLFromSecretProviderClass, qt.IsNotNil)
+	schema.Spec.Target = operatorv1alpha1.DatabaseTargetSpec{
+		Engine: bound.Engine, URLFromSecretProviderClass: bound.URLFromSecretProviderClass, CoordinationKey: "e2e/secret-store",
+	}
 	migration := migrationWith(operatorv1alpha1.PtahMigrationStatus{})
-	migration.Spec.Target.Engine = operatorv1alpha1.DatabaseEnginePostgreSQL
-	migration.Spec.Target.URLFromSecretProviderClass = from
+	migration.Spec.Target = schema.Spec.Target
 
 	for name, target := range map[string]*consolev1.Target{
-		"schema":    model.Schema(schema).GetTarget(),
+		"schema":    model.Schema(&schema).GetTarget(),
 		"migration": model.Migration(migration).GetTarget(),
 	} {
-		c.Assert(target.GetSecretName(), qt.Equals, "", qt.Commentf(name))
-		c.Assert(target.GetSecretKey(), qt.Equals, "", qt.Commentf(name))
-		c.Assert(target.GetEngine(), qt.Equals, "PostgreSQL", qt.Commentf(name))
+		c.Assert(target, qt.CmpEquals(protocmp.Transform()), &consolev1.Target{
+			Engine:              "PostgreSQL",
+			SecretProviderClass: &consolev1.SecretProviderClassObject{Name: "e2e-store-orders", ObjectName: "orders-url"},
+		}, qt.Commentf(name))
 	}
+	// The refusal names the same class and object, as the operator wrote it.
+	attention := model.Schema(&schema).GetAttention()
+	c.Assert(kinds(attention), qt.DeepEquals, []consolev1.AttentionKind{consolev1.AttentionKind_ATTENTION_KIND_FAILED})
+	c.Assert(attention[0].GetReason(), qt.Contains, `file "orders-url" (missing or empty) in the volume of SecretProviderClass "e2e-store-orders"`)
 }
 
 func TestTheSpecIsShownAsYAMLWithoutTheStatus(t *testing.T) {
