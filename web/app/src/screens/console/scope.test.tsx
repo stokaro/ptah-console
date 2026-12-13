@@ -69,7 +69,7 @@ describe("The first visit to the full console", () => {
     await waitFor(() => expect(lastListed(fixture)).toEqual(["billing"]))
     expect(await screen.findByText(/in 1 of the 2 namespaces this identity may read/)).toBeVisible()
     expect(
-      screen.getByRole("button", { name: "Namespaces: 1 of 2 readable shown. Choose" })
+      screen.getByRole("button", { name: "Namespaces: billing, 1 of 2 readable shown. Choose" })
     ).toHaveTextContent("billing")
   })
 
@@ -273,7 +273,9 @@ describe("The namespaces in the top bar", () => {
       })
     )
 
-    await user.click(await screen.findByRole("button", { name: /^Namespaces: 1 of 3/ }))
+    await user.click(
+      await screen.findByRole("button", { name: /^Namespaces: application, 1 of 3/ })
+    )
     const popup = await screen.findByRole("dialog", { name: "Namespaces to show" })
     await user.type(within(popup).getByRole("textbox", { name: "Search namespaces" }), "BILL")
     const list = within(popup).getByRole("list", { name: "Namespaces" })
