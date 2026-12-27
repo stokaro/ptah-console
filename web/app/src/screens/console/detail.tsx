@@ -25,6 +25,7 @@ import {
   ResourceKind,
 } from "../../gen/ptah/console/v1/decisions_pb"
 import { ago } from "../../model/connection"
+import { sourceComparison, type SourceBinding } from "../../model/source"
 import { driftPhrase, driftReading } from "../../model/drift"
 import { readState } from "../../model/readrequest"
 import { useNow } from "../common"
@@ -323,7 +324,30 @@ export function ConditionsCard({ conditions, now }: { conditions: Condition[]; n
  * also names the digest the spec pins it to beside the digest of the one the
  * last resolution read.
  */
-export function ArtifactCard({ source, now }: { source?: Source; now: Date }) {
+export function ArtifactCard({
+  source,
+  now,
+  prior,
+}: {
+  source?: Source
+  now: Date
+  prior?: SourceBinding & { label: string; planName?: string }
+}) {
+  const provenance: [string, ReactNode][] = []
+  if (source?.failure?.message) {
+    provenance.push(["Source failure", source.failure.message])
+  }
+  if (prior) {
+    const digest = prior.source?.contentDigest || prior.artifactDigest
+    provenance.push([
+      prior.label,
+      <span key="prior" className="flex flex-col gap-1">
+        {prior.planName ? <Mono value={prior.planName} /> : null}
+        {digest ? <Mono value={digest} /> : null}
+        {sourceComparison(source, prior)}
+      </span>,
+    ])
+  }
   if (
     source?.kind === SourceKind.GIT ||
     source?.kind === SourceKind.CONFIG_MAP ||
@@ -338,6 +362,7 @@ export function ArtifactCard({ source, now }: { source?: Source; now: Date }) {
             ["Content", <Mono key="d" value={source.contentDigest} />],
             ["Source policy", <SourcePolicyFact key="p" policy={source.policy} />],
             ["Resolved at", <When key="a" at={source.resolvedAt} now={now} />],
+            ...provenance,
           ]}
         />
       </Card>
@@ -363,6 +388,7 @@ export function ArtifactCard({ source, now }: { source?: Source; now: Date }) {
             ),
           ],
           ["Resolved at", <When key="a" at={source?.resolvedAt} now={now} />],
+          ...provenance,
         ]}
       />
     </Card>
@@ -414,6 +440,18 @@ function selectionFacts(source: Source): [string, ReactNode][] {
       return [
         ["ConfigMap", <Mono key="r" value={source.requested} />],
         ["Snapshot", <Mono key="s" value={source.resolved} />],
+        ...(source.configMapUid
+          ? ([["ConfigMap UID", <Mono key="u" value={source.configMapUid} />]] as [
+              string,
+              ReactNode,
+            ][])
+          : []),
+        ...(source.configMapResourceVersion
+          ? ([["Resource version", source.configMapResourceVersion]] as [string, ReactNode][])
+          : []),
+        ...(source.schemaFile
+          ? ([["Schema file", <Mono key="f" value={source.schemaFile} />]] as [string, ReactNode][])
+          : []),
       ]
   }
 }

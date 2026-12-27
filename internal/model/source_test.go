@@ -91,6 +91,8 @@ func TestASchemaWithAnHTTPSSourceResolvesOnceTheDownloadMatched(t *testing.T) {
 		Resolved:      "sha256:74c65b2a7497ceacb00e7fb087c38062e92c3f6399ce980247de0a826f7efad4",
 		ResolvedAt:    timestamppb.New(schema.Status.Source.ResolvedAt.Time),
 		ContentDigest: "sha256:479db95d1e119641e67a5592f9e977a1c600ebbf7cf1a3121b7ef4063d1ac221",
+		ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_HTTPS,
+			Revision: schema.Status.Plan.Source.Revision, ContentDigest: "sha256:479db95d1e119641e67a5592f9e977a1c600ebbf7cf1a3121b7ef4063d1ac221"},
 	})
 	c.Assert(states(out.GetStages()), qt.DeepEquals, []consolev1.StageState{done, done, waiting, waiting, waiting})
 	c.Assert(out.GetStages()[0].GetDetail(), qt.Equals, "download sha256:74c65b2a7497")
@@ -131,6 +133,8 @@ func TestASchemaWithAnS3SourceResolvesOnceTheObjectMatched(t *testing.T) {
 		ResolvedVersion: "2fc0e2a7-2c55-42f2-91e4-c557404c3f41",
 		ResolvedAt:      timestamppb.New(schema.Status.Source.ResolvedAt.Time),
 		ContentDigest:   "sha256:b15219c5ae56c9b02a14f5a61dbbeb0be65b8dbfb5bb47d749de557426def475",
+		ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_S3,
+			Revision: schema.Status.Plan.Source.Revision, ContentDigest: "sha256:b15219c5ae56c9b02a14f5a61dbbeb0be65b8dbfb5bb47d749de557426def475"},
 	})
 	c.Assert(states(out.GetStages()), qt.DeepEquals, []consolev1.StageState{done, done, waiting, waiting, waiting})
 	c.Assert(out.GetStages()[0].GetDetail(), qt.Equals, "object sha256:44bfd90b5429")
@@ -167,6 +171,9 @@ func TestASchemaSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 				Kind: consolev1.SourceKind_SOURCE_KIND_GIT, Requested: gitSpec().URL, Ref: "branch main", Path: "db/schema.hcl",
 				Resolved: commit, ContentDigest: contentDigest,
 				Policy: &consolev1.SourcePolicy{Name: "team-sources", Uid: "policy-uid", Digest: policyDigest},
+				ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_GIT,
+					Revision: "sha256:adb555580174e3e1b02c304008293158d745eda3f06020e007f224dcbe33c541", ContentDigest: contentDigest,
+					PolicyUid: "policy-uid", PolicyDigest: policyDigest},
 			},
 			state: done, detail: "commit 3f1c2b0a9d8e",
 		},
@@ -177,12 +184,15 @@ func TestASchemaSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 				schema.Spec.Desired = operatorv1alpha1.SourceSpec{ConfigMap: &operatorv1alpha1.ConfigMapSourceSpec{Name: "app-schema"}}
 				schema.Status.Source = operatorv1alpha1.SchemaSourceStatus{
 					ConfigMap: &operatorv1alpha1.ConfigMapSourceRevision{Name: "app-schema", UID: "configmap-uid", ResourceVersion: "3"},
-					Snapshot:  &operatorv1alpha1.SourceSnapshotBinding{Name: snapshotName, UID: "snapshot-uid", ContentDigest: contentDigest},
+					Snapshot:  &operatorv1alpha1.SourceSnapshotBinding{Name: snapshotName, UID: "snapshot-uid", SchemaFile: "schema.sql", ContentDigest: contentDigest},
 				}
 				return schema
 			},
 			want: &consolev1.Source{
 				Kind: consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, Requested: "app-schema", Resolved: snapshotName, ContentDigest: contentDigest,
+				ConfigMapUid: "configmap-uid", ConfigMapResourceVersion: "3",
+				ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP,
+					Revision: "configmap-uid", ContentDigest: contentDigest}, SchemaFile: "schema.sql",
 			},
 			state: done, detail: "snapshot " + snapshotName,
 		},
@@ -272,6 +282,9 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 				Kind: consolev1.SourceKind_SOURCE_KIND_GIT, Requested: gitSpec().URL, Ref: "branch main", Path: "db/migrations",
 				Resolved: commit, ContentDigest: contentDigest,
 				Policy: &consolev1.SourcePolicy{Name: "team-sources", Uid: "policy-uid", Digest: policyDigest},
+				ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_GIT,
+					Revision: "sha256:a85e0b89c579bd173823afde8557acfd8497a87050558773d971a24430d60e3c", ContentDigest: contentDigest,
+					PolicyUid: "policy-uid", PolicyDigest: policyDigest},
 			},
 			state: done, detail: "commit 3f1c2b0a9d8e",
 		},
@@ -285,6 +298,9 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 			},
 			want: &consolev1.Source{
 				Kind: consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, Requested: "orders-migrations", Resolved: snapshotName, ContentDigest: contentDigest,
+				ConfigMapUid: "configmap-uid", ConfigMapResourceVersion: "3",
+				ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP,
+					Revision: "configmap-uid", ContentDigest: contentDigest},
 			},
 			state: done, detail: "snapshot " + snapshotName,
 		},
@@ -320,6 +336,9 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 				Kind: consolev1.SourceKind_SOURCE_KIND_HTTPS, Requested: httpsMigration().URL, Path: "db/migrations",
 				Format: "TarGzip", Digest: downloadDigest, Resolved: downloadDigest, ContentDigest: contentDigest,
 				Policy: &consolev1.SourcePolicy{Name: "team-sources", Uid: "policy-uid", Digest: policyDigest},
+				ResolvedBinding: &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_HTTPS,
+					Revision: "sha256:54288333496261e47e46c64a94a922c1a20a6ed9ac55959d28f734b7524fa45a", ContentDigest: contentDigest,
+					PolicyUid: "policy-uid", PolicyDigest: policyDigest},
 			},
 			state: done, detail: "download sha256:555555555555",
 		},
@@ -365,6 +384,9 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 				want := s3Requested()
 				want.Resolved, want.ResolvedVersion, want.ContentDigest = objectDigest, objectVersion, contentDigest
 				want.Policy = &consolev1.SourcePolicy{Name: "team-sources", Uid: "policy-uid", Digest: policyDigest}
+				want.ResolvedBinding = &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_S3,
+					Revision: "sha256:f33dcf674d69254b9b77e29db3ac9f89a0e10e4be413c7764c6c0c6d7d808830", ContentDigest: contentDigest,
+					PolicyUid: "policy-uid", PolicyDigest: policyDigest}
 				return want
 			}(),
 			state: done, detail: "object sha256:666666666666",
@@ -388,6 +410,8 @@ func TestAMigrationSourceWithoutVerificationResolvesOnceRead(t *testing.T) {
 			want: func() *consolev1.Source {
 				want := s3Requested()
 				want.Ref, want.Resolved, want.ResolvedVersion, want.ContentDigest = objectVersion, objectDigest, objectVersion, contentDigest
+				want.ResolvedBinding = &consolev1.PlanSource{Kind: consolev1.SourceKind_SOURCE_KIND_S3,
+					Revision: "sha256:f33dcf674d69254b9b77e29db3ac9f89a0e10e4be413c7764c6c0c6d7d808830", ContentDigest: contentDigest}
 				return want
 			}(),
 			state: done, detail: "object sha256:666666666666",
@@ -582,6 +606,89 @@ func TestAnOperationMayHaveItsJobOnceItsDispatchBegan(t *testing.T) {
 
 			c.Assert(model.Schema(schema).GetActiveOperation().GetDispatched(), qt.Equals, test.dispatched)
 			c.Assert(model.Migration(migration).GetActiveOperation().GetDispatched(), qt.Equals, test.dispatched)
+		})
+	}
+}
+
+func TestSourceAddressesOmitCredentials(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	schema := schemaWith()
+	schema.Spec.Desired.Git = &operatorv1alpha1.GitSourceSpec{URL: "ssh://ssh-user@git.example/app?private=query-value#fragment"}
+	migration := migrationWith(operatorv1alpha1.PtahMigrationStatus{})
+	migration.Spec.Artifact.OCIRef = "oci://registry-user:password@registry.example:5000/app:latest?private=query-value#fragment"
+
+	view := model.Schema(schema)
+	other := model.Migration(migration)
+
+	c.Assert(view.GetSource().GetRequested(), qt.Equals, "ssh://git.example/app")
+	c.Assert(other.GetSource().GetRequested(), qt.Equals, "oci://registry.example:5000/app:latest")
+	c.Assert(other.GetSource().GetSpecReference(), qt.Equals, "oci://registry.example:5000/app:latest")
+	c.Assert(view.GetSpecYaml(), qt.Not(qt.Contains), "ssh-user")
+	c.Assert(other.GetSpecYaml(), qt.Not(qt.Contains), "password")
+	c.Assert(other.GetSpecYaml(), qt.Not(qt.Contains), "query-value")
+	c.Assert(migration.Spec.Artifact.OCIRef, qt.Contains, "registry-user:password@")
+
+	migration.Spec.Artifact.OCIRef = "registry.example:5000/app:latest?callback=https://example.com"
+	c.Assert(model.Migration(migration).GetSource().GetRequested(), qt.Equals, "registry.example:5000/app:latest")
+}
+
+func TestSchemaSourceSaysWhichFailureCameFromItsSource(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		conditions []metav1.Condition
+		want       string
+	}{
+		{name: "first resolve", conditions: []metav1.Condition{
+			condition("ArtifactResolved", metav1.ConditionFalse, "ResolveFailed"),
+			condition("ReconciliationFailed", metav1.ConditionTrue, "OperationFailed"),
+		}, want: "ReconciliationFailed"},
+		{name: "refresh with an older binding retained", conditions: []metav1.Condition{
+			condition("ArtifactResolved", metav1.ConditionUnknown, "RefreshFailed"),
+			condition("ReconciliationFailed", metav1.ConditionTrue, "OperationFailed"),
+		}, want: "ReconciliationFailed"},
+		{name: "verification refused", conditions: []metav1.Condition{condition("ArtifactVerified", metav1.ConditionFalse, "PolicyRefused")}, want: "ArtifactVerified"},
+		{name: "source copy stopped", conditions: []metav1.Condition{sourceFailureCondition("the copy-source-snapshot step exited 1, so the run never started")}, want: "ReconciliationFailed"},
+		{name: "runner install stopped", conditions: []metav1.Condition{sourceFailureCondition("the install-runner step exited 1, so the run never started")}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+
+			failure := model.Schema(schemaWith(test.conditions...)).GetSource().GetFailure()
+
+			c.Assert(failure.GetType(), qt.Equals, test.want)
+		})
+	}
+}
+
+func sourceFailureCondition(message string) metav1.Condition {
+	failed := condition("ReconciliationFailed", metav1.ConditionTrue, "OperationFailed")
+	failed.Message = message
+	return failed
+}
+
+func TestMigrationResolveFailureIsTiedToItsSource(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		operation operatorv1alpha1.MigrationOperationType
+		want      string
+	}{
+		{name: "failed Resolve", operation: operatorv1alpha1.MigrationOperationResolve, want: "Progressing OperationFailed"},
+		{name: "failed History", operation: operatorv1alpha1.MigrationOperationHistory},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			migration := migrationWith(operatorv1alpha1.PtahMigrationStatus{
+				ActiveOperation: &operatorv1alpha1.MigrationOperationStatus{Type: test.operation},
+				Conditions:      []metav1.Condition{condition("Progressing", metav1.ConditionTrue, "OperationFailed")},
+			})
+
+			c.Assert(model.Migration(migration).GetSource().GetFailure().GetMessage(), qt.Equals, test.want)
 		})
 	}
 }

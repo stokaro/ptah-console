@@ -178,7 +178,11 @@ export function MigrationDetail({ namespace, name, tab, onTab }: MigrationDetail
           <>
             <ConditionsCard conditions={resource.conditions} now={now} />
             <div className="grid gap-4 lg:grid-cols-2">
-              <ArtifactCard source={migration.source} now={now} />
+              <ArtifactCard
+                source={migration.source}
+                now={now}
+                prior={run ? { ...run, label: "Last run" } : undefined}
+              />
               <TargetCard target={migration.target} now={now} />
             </div>
             <SpecCard resource={resource} spec={migration.specYaml} />

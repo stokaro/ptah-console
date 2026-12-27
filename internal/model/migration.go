@@ -34,6 +34,7 @@ func migrationRun(run *operatorv1alpha1.MigrationRunStatus) *consolev1.Migration
 		OperationId: run.OperationID, PlanFingerprint: run.PlanFingerprint,
 		TargetIdentityDigest: run.TargetIdentityDigest, TargetIdentityReported: run.TargetIdentityDigest != "",
 		ExecutionBindingId: run.ExecutionBindingID,
+		ArtifactDigest:     run.ArtifactDigest, Source: planSource(run.Source),
 	}
 	if plan := run.PlanRef; plan != nil {
 		out.PlanName, out.PlanUid = plan.Name, string(plan.UID)
@@ -55,6 +56,8 @@ func migrationRun(run *operatorv1alpha1.MigrationRunStatus) *consolev1.Migration
 func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 	status := migration.Status
 	c := index(status.Conditions)
+	spec := migration.Spec
+	spec.Artifact = displaySourceSpec(spec.Artifact)
 	out := &consolev1.Migration{
 		Ref:                objectRef(migration.ObjectMeta),
 		Phase:              string(status.Phase),
@@ -66,7 +69,7 @@ func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 		Target:             urlFrom(&consolev1.Target{Engine: string(migration.Spec.Target.Engine)}, migration.Spec.Target),
 		NextReconciliation: timestamp(status.NextReconciliationTime),
 		Gitops:             gitOps(migration.ObjectMeta),
-		SpecYaml:           specYAML(migration.Spec),
+		SpecYaml:           specYAML(spec),
 		Journal:            journal(status.Journal),
 		ReadRequest:        readRequest(migration.ObjectMeta, status.LastReadRequest),
 	}

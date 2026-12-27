@@ -241,6 +241,13 @@ message Source {
   // resolution bound it: the one the spec names, or the one the server
   // served. A bucket that keeps no versions leaves it empty.
   string resolved_version = 16;
+  // What a plan computed from this resolved non-OCI source would bind.
+  PlanSource resolved_binding = 17;
+  string config_map_uid = 18;
+  string config_map_resource_version = 19;
+  string schema_file = 20;
+  // The condition the operator uses to report a source failure.
+  Condition failure = 21;
 }
 
 // SourcePolicy is the source policy a ConfigMap, Git, HTTPS or S3 source
@@ -346,6 +353,7 @@ message SchemaApplied {
   string plan_fingerprint = 3;
   string artifact_digest = 4;
   google.protobuf.Timestamp completed_at = 5;
+  PlanSource source = 6;
 }
 
 message PendingObservation {
@@ -596,6 +604,8 @@ message MigrationRun {
   bool target_identity_reported = 14;
   string execution_binding_id = 15;
   MigrationRunAuthorization authorization = 16;
+  string artifact_digest = 20;
+  PlanSource source = 21;
 }
 
 message MigrationRunAuthorization {
