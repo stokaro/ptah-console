@@ -137,7 +137,8 @@ a change to #588 first.
 - The console never reads Secrets, `PtahResultRecord` objects or arbitrary
   ConfigMaps, and never writes status, Leases, workloads or RBAC. Plan SQL is
   read only through the operator's `pkg/planread`, which applies the store's
-  own integrity checks; nothing renders a partial or unverified plan.
+  integrity checks. Its display reader can show the known statements with
+  unread field paths. Display reads cannot be used for approval.
 - An approval names the exact owner and plan UIDs and the fingerprint the
   person reviewed. The console re-reads before sending and never approves
   "whatever is current". The server refuses a plan it could not read and verify

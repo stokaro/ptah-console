@@ -42,7 +42,7 @@ import {
 } from "../../model/resource"
 import { ApproveDialog, type ReviewedPlan } from "../ApproveDialog"
 import { Loading, ReadError } from "../common"
-import { bindings, MigrationSteps } from "../PlanReview"
+import { bindings, MigrationSteps, UnreadPlanFields } from "../PlanReview"
 import { resourceLink } from "./links"
 
 const docs = "https://operator.ptah.run/reference/reconciliation/"
@@ -390,7 +390,8 @@ function SchemaPlanParts({
   onMarkedOnly: (marked: boolean) => void
 }) {
   const checked = integrity(plan)
-  const available = plan.sqlAccess === SqlAccess.AVAILABLE
+  const displayOnly = plan.sqlAccess === SqlAccess.DISPLAY_ONLY
+  const available = plan.sqlAccess === SqlAccess.AVAILABLE || displayOnly
   const types = statementTypes(plan.statements)
   const shown = filterStatements(plan.statements, filter, markedOnly)
   return (
@@ -433,7 +434,8 @@ function SchemaPlanParts({
         </Card>
       </div>
       {available ? (
-        <Card title="Exact SQL · plain text">
+        <Card title={displayOnly ? "SQL from readable fields" : "Exact SQL · plain text"}>
+          <UnreadPlanFields plan={plan} />
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex h-9 min-w-[220px] flex-auto items-center gap-2 rounded-[10px] border border-line bg-bg px-2.5 text-mute">
               <span aria-hidden="true">⌕</span>

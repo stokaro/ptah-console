@@ -201,6 +201,13 @@ func (s *SchemaService) GetSchemaPlan(ctx context.Context, request *consolev1.Ge
 	if err == nil {
 		return &consolev1.GetSchemaPlanResponse{Plan: model.SchemaPlan(read, request.GetSelection())}, nil
 	}
+	if errors.Is(err, planread.ErrUnreadFields) {
+		display, displayErr := planread.LoadForDisplay(ctx, c, request.GetNamespace(), request.GetSchema(), selection)
+		if displayErr == nil && len(display.UnreadFields) > 0 {
+			return &consolev1.GetSchemaPlanResponse{Plan: model.SchemaPlanForDisplay(display, request.GetSelection())}, nil
+		}
+	}
+
 	switch {
 	case errors.Is(err, planread.ErrSchemaNotFound):
 		return nil, connect.NewError(connect.CodeNotFound, "the schema does not exist").WithCause(err)
@@ -217,7 +224,8 @@ func (s *SchemaService) GetSchemaPlan(ctx context.Context, request *consolev1.Ge
 	case errors.Is(err, planread.ErrIntegrity):
 		access, problem = consolev1.SqlAccess_SQL_ACCESS_INTEGRITY_FAILED, err.Error()
 	case errors.Is(err, planread.ErrUnsupported):
-		access, problem = consolev1.SqlAccess_SQL_ACCESS_UNSUPPORTED, err.Error()
+		access = consolev1.SqlAccess_SQL_ACCESS_UNSUPPORTED
+		problem = "This console does not read the form this plan is written in."
 	case apierrors.IsForbidden(err):
 		access = consolev1.SqlAccess_SQL_ACCESS_NOT_GRANTED
 		problem = "This identity may read the plan but not the chunks its SQL is stored in (get ptahschemaplanchunks)."
