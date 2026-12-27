@@ -414,8 +414,14 @@ test("a frozen target gets no decision late, and a fresh one goes through", asyn
     await page.waitForTimeout(Math.max(0, sent + 60_000 - Date.now()))
     await act("external", "online")
   })
+  // The pinned operator waits for the Job when a dispatch mark is fresh
+  // (ptah-operator#968). Retry as soon as the target serves the plan again,
+  // including when the managers' leases may still overlap.
   await lab.skip(() =>
     untilShown(page, async () => {
+      await expect(page.getByRole("heading", { name: plan, exact: true })).toBeVisible({
+        timeout: 2_000,
+      })
       await expect(page.getByRole("button", { name: "Approve this plan…" })).toBeEnabled({
         timeout: 2_000,
       })
