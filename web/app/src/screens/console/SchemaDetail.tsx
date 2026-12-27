@@ -155,7 +155,11 @@ export function SchemaDetail({ namespace, name }: SchemaDetailProps) {
       </div>
       <ConditionsCard conditions={resource.conditions} now={now} />
       <div className="grid gap-4 lg:grid-cols-2">
-        <ArtifactCard source={schema.source} now={now} />
+        <ArtifactCard
+          source={schema.source}
+          now={now}
+          prior={schema.applied ? { ...schema.applied, label: "Last applied plan" } : undefined}
+        />
         <TargetCard target={schema.target} now={now} />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">

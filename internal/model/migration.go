@@ -30,6 +30,8 @@ var historyBlockers = map[string]string{
 func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 	status := migration.Status
 	c := index(status.Conditions)
+	spec := migration.Spec
+	spec.Artifact = displaySourceSpec(spec.Artifact)
 	out := &consolev1.Migration{
 		Ref:                objectRef(migration.ObjectMeta),
 		Phase:              string(status.Phase),
@@ -41,7 +43,7 @@ func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 		Target:             urlFrom(&consolev1.Target{Engine: string(migration.Spec.Target.Engine)}, migration.Spec.Target),
 		NextReconciliation: timestamp(status.NextReconciliationTime),
 		Gitops:             gitOps(migration.ObjectMeta),
-		SpecYaml:           specYAML(migration.Spec),
+		SpecYaml:           specYAML(spec),
 		Journal:            journal(status.Journal),
 		ReadRequest:        readRequest(migration.ObjectMeta, status.LastReadRequest),
 	}
@@ -65,7 +67,7 @@ func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 			Outcome: string(run.Outcome), JobName: run.JobName, JobUid: string(run.JobUID),
 			StartedAt: timestamp(&run.StartedAt), FinishedAt: timestamp(run.FinishedAt),
 			AppliedVersions: run.AppliedVersions, Message: run.Message,
-			Failure: runFailure(run.Failure),
+			Failure: runFailure(run.Failure), ArtifactDigest: run.ArtifactDigest, Source: planSource(run.Source),
 		}
 	}
 	if run := status.UnresolvedRun; run != nil {

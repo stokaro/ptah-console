@@ -1307,8 +1307,15 @@ type Source struct {
 	// resolution bound it: the one the spec names, or the one the server
 	// served. A bucket that keeps no versions leaves it empty.
 	ResolvedVersion string `protobuf:"bytes,16,opt,name=resolved_version,json=resolvedVersion,proto3" json:"resolved_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// What a plan computed from this resolved non-OCI source would bind.
+	ResolvedBinding          *PlanSource `protobuf:"bytes,17,opt,name=resolved_binding,json=resolvedBinding,proto3" json:"resolved_binding,omitempty"`
+	ConfigMapUid             string      `protobuf:"bytes,18,opt,name=config_map_uid,json=configMapUid,proto3" json:"config_map_uid,omitempty"`
+	ConfigMapResourceVersion string      `protobuf:"bytes,19,opt,name=config_map_resource_version,json=configMapResourceVersion,proto3" json:"config_map_resource_version,omitempty"`
+	SchemaFile               string      `protobuf:"bytes,20,opt,name=schema_file,json=schemaFile,proto3" json:"schema_file,omitempty"`
+	// The condition the operator uses to report a source failure.
+	Failure       *Condition `protobuf:"bytes,21,opt,name=failure,proto3" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Source) Reset() {
@@ -1451,6 +1458,41 @@ func (x *Source) GetResolvedVersion() string {
 		return x.ResolvedVersion
 	}
 	return ""
+}
+
+func (x *Source) GetResolvedBinding() *PlanSource {
+	if x != nil {
+		return x.ResolvedBinding
+	}
+	return nil
+}
+
+func (x *Source) GetConfigMapUid() string {
+	if x != nil {
+		return x.ConfigMapUid
+	}
+	return ""
+}
+
+func (x *Source) GetConfigMapResourceVersion() string {
+	if x != nil {
+		return x.ConfigMapResourceVersion
+	}
+	return ""
+}
+
+func (x *Source) GetSchemaFile() string {
+	if x != nil {
+		return x.SchemaFile
+	}
+	return ""
+}
+
+func (x *Source) GetFailure() *Condition {
+	if x != nil {
+		return x.Failure
+	}
+	return nil
 }
 
 // SourcePolicy is the source policy a ConfigMap, Git, HTTPS or S3 source
@@ -2174,6 +2216,7 @@ type SchemaApplied struct {
 	PlanFingerprint string                 `protobuf:"bytes,3,opt,name=plan_fingerprint,json=planFingerprint,proto3" json:"plan_fingerprint,omitempty"`
 	ArtifactDigest  string                 `protobuf:"bytes,4,opt,name=artifact_digest,json=artifactDigest,proto3" json:"artifact_digest,omitempty"`
 	CompletedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	Source          *PlanSource            `protobuf:"bytes,6,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2239,6 +2282,13 @@ func (x *SchemaApplied) GetArtifactDigest() string {
 func (x *SchemaApplied) GetCompletedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CompletedAt
+	}
+	return nil
+}
+
+func (x *SchemaApplied) GetSource() *PlanSource {
+	if x != nil {
+		return x.Source
 	}
 	return nil
 }
@@ -3748,9 +3798,11 @@ type MigrationRun struct {
 	AppliedVersions []int64                `protobuf:"varint,6,rep,packed,name=applied_versions,json=appliedVersions,proto3" json:"applied_versions,omitempty"`
 	Message         string                 `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
 	// Where a failed or partial run stopped.
-	Failure       *RunFailure `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Failure        *RunFailure `protobuf:"bytes,8,opt,name=failure,proto3" json:"failure,omitempty"`
+	ArtifactDigest string      `protobuf:"bytes,20,opt,name=artifact_digest,json=artifactDigest,proto3" json:"artifact_digest,omitempty"`
+	Source         *PlanSource `protobuf:"bytes,21,opt,name=source,proto3" json:"source,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *MigrationRun) Reset() {
@@ -3835,6 +3887,20 @@ func (x *MigrationRun) GetMessage() string {
 func (x *MigrationRun) GetFailure() *RunFailure {
 	if x != nil {
 		return x.Failure
+	}
+	return nil
+}
+
+func (x *MigrationRun) GetArtifactDigest() string {
+	if x != nil {
+		return x.ArtifactDigest
+	}
+	return ""
+}
+
+func (x *MigrationRun) GetSource() *PlanSource {
+	if x != nil {
+		return x.Source
 	}
 	return nil
 }
@@ -4889,7 +4955,7 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"controller\x18\x01 \x01(\tR\n" +
 	"controller\x12 \n" +
-	"\vapplication\x18\x02 \x01(\tR\vapplication\"\xc3\x04\n" +
+	"\vapplication\x18\x02 \x01(\tR\vapplication\"\xc7\x06\n" +
 	"\x06Source\x12\x1c\n" +
 	"\trequested\x18\x01 \x01(\tR\trequested\x12\x1a\n" +
 	"\bresolved\x18\x02 \x01(\tR\bresolved\x12\x16\n" +
@@ -4909,7 +4975,13 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x06format\x18\r \x01(\tR\x06format\x12\x1a\n" +
 	"\bendpoint\x18\x0e \x01(\tR\bendpoint\x12\x16\n" +
 	"\x06region\x18\x0f \x01(\tR\x06region\x12)\n" +
-	"\x10resolved_version\x18\x10 \x01(\tR\x0fresolvedVersion\"L\n" +
+	"\x10resolved_version\x18\x10 \x01(\tR\x0fresolvedVersion\x12F\n" +
+	"\x10resolved_binding\x18\x11 \x01(\v2\x1b.ptah.console.v1.PlanSourceR\x0fresolvedBinding\x12$\n" +
+	"\x0econfig_map_uid\x18\x12 \x01(\tR\fconfigMapUid\x12=\n" +
+	"\x1bconfig_map_resource_version\x18\x13 \x01(\tR\x18configMapResourceVersion\x12\x1f\n" +
+	"\vschema_file\x18\x14 \x01(\tR\n" +
+	"schemaFile\x124\n" +
+	"\afailure\x18\x15 \x01(\v2\x1a.ptah.console.v1.ConditionR\afailure\"L\n" +
 	"\fSourcePolicy\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03uid\x18\x02 \x01(\tR\x03uid\x12\x16\n" +
@@ -4975,13 +5047,14 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x0fstatement_count\x18\a \x01(\x05R\x0estatementCount\x129\n" +
 	"\n" +
 	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12=\n" +
-	"\bapproval\x18\t \x01(\v2!.ptah.console.v1.ConsumedApprovalR\bapproval\"\xda\x01\n" +
+	"\bapproval\x18\t \x01(\v2!.ptah.console.v1.ConsumedApprovalR\bapproval\"\x8f\x02\n" +
 	"\rSchemaApplied\x12\x1b\n" +
 	"\tplan_name\x18\x01 \x01(\tR\bplanName\x12\x19\n" +
 	"\bplan_uid\x18\x02 \x01(\tR\aplanUid\x12)\n" +
 	"\x10plan_fingerprint\x18\x03 \x01(\tR\x0fplanFingerprint\x12'\n" +
 	"\x0fartifact_digest\x18\x04 \x01(\tR\x0eartifactDigest\x12=\n" +
-	"\fcompleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\"\xb9\x01\n" +
+	"\fcompleted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x123\n" +
+	"\x06source\x18\x06 \x01(\v2\x1b.ptah.console.v1.PlanSourceR\x06source\"\xb9\x01\n" +
 	"\x12PendingObservation\x12\x18\n" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12$\n" +
 	"\x0eapply_job_name\x18\x02 \x01(\tR\fapplyJobName\x12\"\n" +
@@ -5132,7 +5205,7 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\n" +
 	"applied_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tappliedAt\x12.\n" +
 	"\x10execution_millis\x18\x06 \x01(\x03H\x00R\x0fexecutionMillis\x88\x01\x01B\x13\n" +
-	"\x11_execution_millis\"\xd0\x02\n" +
+	"\x11_execution_millis\"\xae\x03\n" +
 	"\fMigrationRun\x12\x18\n" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12\x19\n" +
 	"\bjob_name\x18\x02 \x01(\tR\ajobName\x12\x17\n" +
@@ -5143,7 +5216,9 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"finishedAt\x12)\n" +
 	"\x10applied_versions\x18\x06 \x03(\x03R\x0fappliedVersions\x12\x18\n" +
 	"\amessage\x18\a \x01(\tR\amessage\x125\n" +
-	"\afailure\x18\b \x01(\v2\x1b.ptah.console.v1.RunFailureR\afailure\"\xf5\x01\n" +
+	"\afailure\x18\b \x01(\v2\x1b.ptah.console.v1.RunFailureR\afailure\x12'\n" +
+	"\x0fartifact_digest\x18\x14 \x01(\tR\x0eartifactDigest\x123\n" +
+	"\x06source\x18\x15 \x01(\v2\x1b.ptah.console.v1.PlanSourceR\x06source\"\xf5\x01\n" +
 	"\rUnresolvedRun\x12\x18\n" +
 	"\aoutcome\x18\x01 \x01(\tR\aoutcome\x12!\n" +
 	"\foperation_id\x18\x02 \x01(\tR\voperationId\x12\x19\n" +
@@ -5405,100 +5480,104 @@ var file_ptah_console_v1_resources_proto_depIdxs = []int32{
 	58,  // 26: ptah.console.v1.Source.verified_at:type_name -> google.protobuf.Timestamp
 	4,   // 27: ptah.console.v1.Source.kind:type_name -> ptah.console.v1.SourceKind
 	19,  // 28: ptah.console.v1.Source.policy:type_name -> ptah.console.v1.SourcePolicy
-	4,   // 29: ptah.console.v1.PlanSource.kind:type_name -> ptah.console.v1.SourceKind
-	58,  // 30: ptah.console.v1.Target.last_observed_at:type_name -> google.protobuf.Timestamp
-	21,  // 31: ptah.console.v1.Target.drift_findings:type_name -> ptah.console.v1.DriftFinding
-	24,  // 32: ptah.console.v1.Target.inventory:type_name -> ptah.console.v1.ObjectCount
-	23,  // 33: ptah.console.v1.Target.secret_provider_class:type_name -> ptah.console.v1.SecretProviderClassObject
-	58,  // 34: ptah.console.v1.Operation.started_at:type_name -> google.protobuf.Timestamp
-	58,  // 35: ptah.console.v1.ConsumedApproval.approved_at:type_name -> google.protobuf.Timestamp
-	58,  // 36: ptah.console.v1.SchemaPlanSummary.created_at:type_name -> google.protobuf.Timestamp
-	26,  // 37: ptah.console.v1.SchemaPlanSummary.approval:type_name -> ptah.console.v1.ConsumedApproval
-	58,  // 38: ptah.console.v1.SchemaApplied.completed_at:type_name -> google.protobuf.Timestamp
-	58,  // 39: ptah.console.v1.PendingObservation.observe_after:type_name -> google.protobuf.Timestamp
-	7,   // 40: ptah.console.v1.Schema.ref:type_name -> ptah.console.v1.ObjectRef
-	8,   // 41: ptah.console.v1.Schema.conditions:type_name -> ptah.console.v1.Condition
-	18,  // 42: ptah.console.v1.Schema.source:type_name -> ptah.console.v1.Source
-	22,  // 43: ptah.console.v1.Schema.target:type_name -> ptah.console.v1.Target
-	27,  // 44: ptah.console.v1.Schema.current_plan:type_name -> ptah.console.v1.SchemaPlanSummary
-	28,  // 45: ptah.console.v1.Schema.applied:type_name -> ptah.console.v1.SchemaApplied
-	25,  // 46: ptah.console.v1.Schema.active_operation:type_name -> ptah.console.v1.Operation
-	29,  // 47: ptah.console.v1.Schema.pending_observation:type_name -> ptah.console.v1.PendingObservation
-	58,  // 48: ptah.console.v1.Schema.last_attempt:type_name -> google.protobuf.Timestamp
-	58,  // 49: ptah.console.v1.Schema.last_successful_reconciliation:type_name -> google.protobuf.Timestamp
-	58,  // 50: ptah.console.v1.Schema.next_reconciliation:type_name -> google.protobuf.Timestamp
-	15,  // 51: ptah.console.v1.Schema.stages:type_name -> ptah.console.v1.Stage
-	16,  // 52: ptah.console.v1.Schema.attention:type_name -> ptah.console.v1.Attention
-	17,  // 53: ptah.console.v1.Schema.gitops:type_name -> ptah.console.v1.GitOps
-	31,  // 54: ptah.console.v1.Schema.journal:type_name -> ptah.console.v1.Journal
-	57,  // 55: ptah.console.v1.Schema.read_request:type_name -> ptah.console.v1.ReadRequest
-	58,  // 56: ptah.console.v1.Journal.covered_since:type_name -> google.protobuf.Timestamp
-	32,  // 57: ptah.console.v1.Journal.entries:type_name -> ptah.console.v1.JournalEntry
-	58,  // 58: ptah.console.v1.JournalEntry.at:type_name -> google.protobuf.Timestamp
-	58,  // 59: ptah.console.v1.JournalEntry.started_at:type_name -> google.protobuf.Timestamp
-	58,  // 60: ptah.console.v1.JournalEntry.last_at:type_name -> google.protobuf.Timestamp
-	33,  // 61: ptah.console.v1.JournalEntry.failure:type_name -> ptah.console.v1.RunFailure
-	30,  // 62: ptah.console.v1.ListSchemasResponse.schemas:type_name -> ptah.console.v1.Schema
-	9,   // 63: ptah.console.v1.ListSchemasResponse.namespaces:type_name -> ptah.console.v1.NamespaceResult
-	30,  // 64: ptah.console.v1.GetSchemaResponse.schema:type_name -> ptah.console.v1.Schema
-	6,   // 65: ptah.console.v1.SchemaPlan.selection:type_name -> ptah.console.v1.PlanSelection
-	38,  // 66: ptah.console.v1.SchemaPlan.statements:type_name -> ptah.console.v1.Statement
-	39,  // 67: ptah.console.v1.SchemaPlan.chunks:type_name -> ptah.console.v1.PlanChunk
-	58,  // 68: ptah.console.v1.SchemaPlan.created_at:type_name -> google.protobuf.Timestamp
-	58,  // 69: ptah.console.v1.SchemaPlan.completed_at:type_name -> google.protobuf.Timestamp
-	5,   // 70: ptah.console.v1.SchemaPlan.sql_access:type_name -> ptah.console.v1.SqlAccess
-	20,  // 71: ptah.console.v1.SchemaPlan.source:type_name -> ptah.console.v1.PlanSource
-	6,   // 72: ptah.console.v1.GetSchemaPlanRequest.selection:type_name -> ptah.console.v1.PlanSelection
-	40,  // 73: ptah.console.v1.GetSchemaPlanResponse.plan:type_name -> ptah.console.v1.SchemaPlan
-	58,  // 74: ptah.console.v1.MigrationHistory.observed_at:type_name -> google.protobuf.Timestamp
-	44,  // 75: ptah.console.v1.MigrationHistory.revisions:type_name -> ptah.console.v1.MigrationRevision
-	58,  // 76: ptah.console.v1.MigrationRevision.applied_at:type_name -> google.protobuf.Timestamp
-	58,  // 77: ptah.console.v1.MigrationRun.started_at:type_name -> google.protobuf.Timestamp
-	58,  // 78: ptah.console.v1.MigrationRun.finished_at:type_name -> google.protobuf.Timestamp
-	33,  // 79: ptah.console.v1.MigrationRun.failure:type_name -> ptah.console.v1.RunFailure
-	58,  // 80: ptah.console.v1.UnresolvedRun.recorded_at:type_name -> google.protobuf.Timestamp
-	58,  // 81: ptah.console.v1.ResolvedRun.resolved_at:type_name -> google.protobuf.Timestamp
-	7,   // 82: ptah.console.v1.Migration.ref:type_name -> ptah.console.v1.ObjectRef
-	8,   // 83: ptah.console.v1.Migration.conditions:type_name -> ptah.console.v1.Condition
-	18,  // 84: ptah.console.v1.Migration.source:type_name -> ptah.console.v1.Source
-	22,  // 85: ptah.console.v1.Migration.target:type_name -> ptah.console.v1.Target
-	43,  // 86: ptah.console.v1.Migration.history:type_name -> ptah.console.v1.MigrationHistory
-	45,  // 87: ptah.console.v1.Migration.last_run:type_name -> ptah.console.v1.MigrationRun
-	46,  // 88: ptah.console.v1.Migration.unresolved_run:type_name -> ptah.console.v1.UnresolvedRun
-	47,  // 89: ptah.console.v1.Migration.resolved_run:type_name -> ptah.console.v1.ResolvedRun
-	25,  // 90: ptah.console.v1.Migration.active_operation:type_name -> ptah.console.v1.Operation
-	58,  // 91: ptah.console.v1.Migration.next_reconciliation:type_name -> google.protobuf.Timestamp
-	15,  // 92: ptah.console.v1.Migration.stages:type_name -> ptah.console.v1.Stage
-	16,  // 93: ptah.console.v1.Migration.attention:type_name -> ptah.console.v1.Attention
-	17,  // 94: ptah.console.v1.Migration.gitops:type_name -> ptah.console.v1.GitOps
-	31,  // 95: ptah.console.v1.Migration.journal:type_name -> ptah.console.v1.Journal
-	57,  // 96: ptah.console.v1.Migration.read_request:type_name -> ptah.console.v1.ReadRequest
-	48,  // 97: ptah.console.v1.ListMigrationsResponse.migrations:type_name -> ptah.console.v1.Migration
-	9,   // 98: ptah.console.v1.ListMigrationsResponse.namespaces:type_name -> ptah.console.v1.NamespaceResult
-	48,  // 99: ptah.console.v1.GetMigrationResponse.migration:type_name -> ptah.console.v1.Migration
-	53,  // 100: ptah.console.v1.MigrationPlan.migrations:type_name -> ptah.console.v1.PlannedMigration
-	58,  // 101: ptah.console.v1.MigrationPlan.created_at:type_name -> google.protobuf.Timestamp
-	20,  // 102: ptah.console.v1.MigrationPlan.source:type_name -> ptah.console.v1.PlanSource
-	54,  // 103: ptah.console.v1.GetMigrationPlanResponse.plan:type_name -> ptah.console.v1.MigrationPlan
-	12,  // 104: ptah.console.v1.ScopeService.ListNamespaces:input_type -> ptah.console.v1.ListNamespacesRequest
-	34,  // 105: ptah.console.v1.SchemaService.ListSchemas:input_type -> ptah.console.v1.ListSchemasRequest
-	36,  // 106: ptah.console.v1.SchemaService.GetSchema:input_type -> ptah.console.v1.GetSchemaRequest
-	41,  // 107: ptah.console.v1.SchemaService.GetSchemaPlan:input_type -> ptah.console.v1.GetSchemaPlanRequest
-	49,  // 108: ptah.console.v1.MigrationService.ListMigrations:input_type -> ptah.console.v1.ListMigrationsRequest
-	51,  // 109: ptah.console.v1.MigrationService.GetMigration:input_type -> ptah.console.v1.GetMigrationRequest
-	55,  // 110: ptah.console.v1.MigrationService.GetMigrationPlan:input_type -> ptah.console.v1.GetMigrationPlanRequest
-	13,  // 111: ptah.console.v1.ScopeService.ListNamespaces:output_type -> ptah.console.v1.ListNamespacesResponse
-	35,  // 112: ptah.console.v1.SchemaService.ListSchemas:output_type -> ptah.console.v1.ListSchemasResponse
-	37,  // 113: ptah.console.v1.SchemaService.GetSchema:output_type -> ptah.console.v1.GetSchemaResponse
-	42,  // 114: ptah.console.v1.SchemaService.GetSchemaPlan:output_type -> ptah.console.v1.GetSchemaPlanResponse
-	50,  // 115: ptah.console.v1.MigrationService.ListMigrations:output_type -> ptah.console.v1.ListMigrationsResponse
-	52,  // 116: ptah.console.v1.MigrationService.GetMigration:output_type -> ptah.console.v1.GetMigrationResponse
-	56,  // 117: ptah.console.v1.MigrationService.GetMigrationPlan:output_type -> ptah.console.v1.GetMigrationPlanResponse
-	111, // [111:118] is the sub-list for method output_type
-	104, // [104:111] is the sub-list for method input_type
-	104, // [104:104] is the sub-list for extension type_name
-	104, // [104:104] is the sub-list for extension extendee
-	0,   // [0:104] is the sub-list for field type_name
+	20,  // 29: ptah.console.v1.Source.resolved_binding:type_name -> ptah.console.v1.PlanSource
+	8,   // 30: ptah.console.v1.Source.failure:type_name -> ptah.console.v1.Condition
+	4,   // 31: ptah.console.v1.PlanSource.kind:type_name -> ptah.console.v1.SourceKind
+	58,  // 32: ptah.console.v1.Target.last_observed_at:type_name -> google.protobuf.Timestamp
+	21,  // 33: ptah.console.v1.Target.drift_findings:type_name -> ptah.console.v1.DriftFinding
+	24,  // 34: ptah.console.v1.Target.inventory:type_name -> ptah.console.v1.ObjectCount
+	23,  // 35: ptah.console.v1.Target.secret_provider_class:type_name -> ptah.console.v1.SecretProviderClassObject
+	58,  // 36: ptah.console.v1.Operation.started_at:type_name -> google.protobuf.Timestamp
+	58,  // 37: ptah.console.v1.ConsumedApproval.approved_at:type_name -> google.protobuf.Timestamp
+	58,  // 38: ptah.console.v1.SchemaPlanSummary.created_at:type_name -> google.protobuf.Timestamp
+	26,  // 39: ptah.console.v1.SchemaPlanSummary.approval:type_name -> ptah.console.v1.ConsumedApproval
+	58,  // 40: ptah.console.v1.SchemaApplied.completed_at:type_name -> google.protobuf.Timestamp
+	20,  // 41: ptah.console.v1.SchemaApplied.source:type_name -> ptah.console.v1.PlanSource
+	58,  // 42: ptah.console.v1.PendingObservation.observe_after:type_name -> google.protobuf.Timestamp
+	7,   // 43: ptah.console.v1.Schema.ref:type_name -> ptah.console.v1.ObjectRef
+	8,   // 44: ptah.console.v1.Schema.conditions:type_name -> ptah.console.v1.Condition
+	18,  // 45: ptah.console.v1.Schema.source:type_name -> ptah.console.v1.Source
+	22,  // 46: ptah.console.v1.Schema.target:type_name -> ptah.console.v1.Target
+	27,  // 47: ptah.console.v1.Schema.current_plan:type_name -> ptah.console.v1.SchemaPlanSummary
+	28,  // 48: ptah.console.v1.Schema.applied:type_name -> ptah.console.v1.SchemaApplied
+	25,  // 49: ptah.console.v1.Schema.active_operation:type_name -> ptah.console.v1.Operation
+	29,  // 50: ptah.console.v1.Schema.pending_observation:type_name -> ptah.console.v1.PendingObservation
+	58,  // 51: ptah.console.v1.Schema.last_attempt:type_name -> google.protobuf.Timestamp
+	58,  // 52: ptah.console.v1.Schema.last_successful_reconciliation:type_name -> google.protobuf.Timestamp
+	58,  // 53: ptah.console.v1.Schema.next_reconciliation:type_name -> google.protobuf.Timestamp
+	15,  // 54: ptah.console.v1.Schema.stages:type_name -> ptah.console.v1.Stage
+	16,  // 55: ptah.console.v1.Schema.attention:type_name -> ptah.console.v1.Attention
+	17,  // 56: ptah.console.v1.Schema.gitops:type_name -> ptah.console.v1.GitOps
+	31,  // 57: ptah.console.v1.Schema.journal:type_name -> ptah.console.v1.Journal
+	57,  // 58: ptah.console.v1.Schema.read_request:type_name -> ptah.console.v1.ReadRequest
+	58,  // 59: ptah.console.v1.Journal.covered_since:type_name -> google.protobuf.Timestamp
+	32,  // 60: ptah.console.v1.Journal.entries:type_name -> ptah.console.v1.JournalEntry
+	58,  // 61: ptah.console.v1.JournalEntry.at:type_name -> google.protobuf.Timestamp
+	58,  // 62: ptah.console.v1.JournalEntry.started_at:type_name -> google.protobuf.Timestamp
+	58,  // 63: ptah.console.v1.JournalEntry.last_at:type_name -> google.protobuf.Timestamp
+	33,  // 64: ptah.console.v1.JournalEntry.failure:type_name -> ptah.console.v1.RunFailure
+	30,  // 65: ptah.console.v1.ListSchemasResponse.schemas:type_name -> ptah.console.v1.Schema
+	9,   // 66: ptah.console.v1.ListSchemasResponse.namespaces:type_name -> ptah.console.v1.NamespaceResult
+	30,  // 67: ptah.console.v1.GetSchemaResponse.schema:type_name -> ptah.console.v1.Schema
+	6,   // 68: ptah.console.v1.SchemaPlan.selection:type_name -> ptah.console.v1.PlanSelection
+	38,  // 69: ptah.console.v1.SchemaPlan.statements:type_name -> ptah.console.v1.Statement
+	39,  // 70: ptah.console.v1.SchemaPlan.chunks:type_name -> ptah.console.v1.PlanChunk
+	58,  // 71: ptah.console.v1.SchemaPlan.created_at:type_name -> google.protobuf.Timestamp
+	58,  // 72: ptah.console.v1.SchemaPlan.completed_at:type_name -> google.protobuf.Timestamp
+	5,   // 73: ptah.console.v1.SchemaPlan.sql_access:type_name -> ptah.console.v1.SqlAccess
+	20,  // 74: ptah.console.v1.SchemaPlan.source:type_name -> ptah.console.v1.PlanSource
+	6,   // 75: ptah.console.v1.GetSchemaPlanRequest.selection:type_name -> ptah.console.v1.PlanSelection
+	40,  // 76: ptah.console.v1.GetSchemaPlanResponse.plan:type_name -> ptah.console.v1.SchemaPlan
+	58,  // 77: ptah.console.v1.MigrationHistory.observed_at:type_name -> google.protobuf.Timestamp
+	44,  // 78: ptah.console.v1.MigrationHistory.revisions:type_name -> ptah.console.v1.MigrationRevision
+	58,  // 79: ptah.console.v1.MigrationRevision.applied_at:type_name -> google.protobuf.Timestamp
+	58,  // 80: ptah.console.v1.MigrationRun.started_at:type_name -> google.protobuf.Timestamp
+	58,  // 81: ptah.console.v1.MigrationRun.finished_at:type_name -> google.protobuf.Timestamp
+	33,  // 82: ptah.console.v1.MigrationRun.failure:type_name -> ptah.console.v1.RunFailure
+	20,  // 83: ptah.console.v1.MigrationRun.source:type_name -> ptah.console.v1.PlanSource
+	58,  // 84: ptah.console.v1.UnresolvedRun.recorded_at:type_name -> google.protobuf.Timestamp
+	58,  // 85: ptah.console.v1.ResolvedRun.resolved_at:type_name -> google.protobuf.Timestamp
+	7,   // 86: ptah.console.v1.Migration.ref:type_name -> ptah.console.v1.ObjectRef
+	8,   // 87: ptah.console.v1.Migration.conditions:type_name -> ptah.console.v1.Condition
+	18,  // 88: ptah.console.v1.Migration.source:type_name -> ptah.console.v1.Source
+	22,  // 89: ptah.console.v1.Migration.target:type_name -> ptah.console.v1.Target
+	43,  // 90: ptah.console.v1.Migration.history:type_name -> ptah.console.v1.MigrationHistory
+	45,  // 91: ptah.console.v1.Migration.last_run:type_name -> ptah.console.v1.MigrationRun
+	46,  // 92: ptah.console.v1.Migration.unresolved_run:type_name -> ptah.console.v1.UnresolvedRun
+	47,  // 93: ptah.console.v1.Migration.resolved_run:type_name -> ptah.console.v1.ResolvedRun
+	25,  // 94: ptah.console.v1.Migration.active_operation:type_name -> ptah.console.v1.Operation
+	58,  // 95: ptah.console.v1.Migration.next_reconciliation:type_name -> google.protobuf.Timestamp
+	15,  // 96: ptah.console.v1.Migration.stages:type_name -> ptah.console.v1.Stage
+	16,  // 97: ptah.console.v1.Migration.attention:type_name -> ptah.console.v1.Attention
+	17,  // 98: ptah.console.v1.Migration.gitops:type_name -> ptah.console.v1.GitOps
+	31,  // 99: ptah.console.v1.Migration.journal:type_name -> ptah.console.v1.Journal
+	57,  // 100: ptah.console.v1.Migration.read_request:type_name -> ptah.console.v1.ReadRequest
+	48,  // 101: ptah.console.v1.ListMigrationsResponse.migrations:type_name -> ptah.console.v1.Migration
+	9,   // 102: ptah.console.v1.ListMigrationsResponse.namespaces:type_name -> ptah.console.v1.NamespaceResult
+	48,  // 103: ptah.console.v1.GetMigrationResponse.migration:type_name -> ptah.console.v1.Migration
+	53,  // 104: ptah.console.v1.MigrationPlan.migrations:type_name -> ptah.console.v1.PlannedMigration
+	58,  // 105: ptah.console.v1.MigrationPlan.created_at:type_name -> google.protobuf.Timestamp
+	20,  // 106: ptah.console.v1.MigrationPlan.source:type_name -> ptah.console.v1.PlanSource
+	54,  // 107: ptah.console.v1.GetMigrationPlanResponse.plan:type_name -> ptah.console.v1.MigrationPlan
+	12,  // 108: ptah.console.v1.ScopeService.ListNamespaces:input_type -> ptah.console.v1.ListNamespacesRequest
+	34,  // 109: ptah.console.v1.SchemaService.ListSchemas:input_type -> ptah.console.v1.ListSchemasRequest
+	36,  // 110: ptah.console.v1.SchemaService.GetSchema:input_type -> ptah.console.v1.GetSchemaRequest
+	41,  // 111: ptah.console.v1.SchemaService.GetSchemaPlan:input_type -> ptah.console.v1.GetSchemaPlanRequest
+	49,  // 112: ptah.console.v1.MigrationService.ListMigrations:input_type -> ptah.console.v1.ListMigrationsRequest
+	51,  // 113: ptah.console.v1.MigrationService.GetMigration:input_type -> ptah.console.v1.GetMigrationRequest
+	55,  // 114: ptah.console.v1.MigrationService.GetMigrationPlan:input_type -> ptah.console.v1.GetMigrationPlanRequest
+	13,  // 115: ptah.console.v1.ScopeService.ListNamespaces:output_type -> ptah.console.v1.ListNamespacesResponse
+	35,  // 116: ptah.console.v1.SchemaService.ListSchemas:output_type -> ptah.console.v1.ListSchemasResponse
+	37,  // 117: ptah.console.v1.SchemaService.GetSchema:output_type -> ptah.console.v1.GetSchemaResponse
+	42,  // 118: ptah.console.v1.SchemaService.GetSchemaPlan:output_type -> ptah.console.v1.GetSchemaPlanResponse
+	50,  // 119: ptah.console.v1.MigrationService.ListMigrations:output_type -> ptah.console.v1.ListMigrationsResponse
+	52,  // 120: ptah.console.v1.MigrationService.GetMigration:output_type -> ptah.console.v1.GetMigrationResponse
+	56,  // 121: ptah.console.v1.MigrationService.GetMigrationPlan:output_type -> ptah.console.v1.GetMigrationPlanResponse
+	115, // [115:122] is the sub-list for method output_type
+	108, // [108:115] is the sub-list for method input_type
+	108, // [108:108] is the sub-list for extension type_name
+	108, // [108:108] is the sub-list for extension extendee
+	0,   // [0:108] is the sub-list for field type_name
 }
 
 func init() { file_ptah_console_v1_resources_proto_init() }

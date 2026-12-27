@@ -23,6 +23,8 @@ const (
 func Schema(schema *operatorv1alpha1.PtahSchema) *consolev1.Schema {
 	status := schema.Status
 	c := index(status.Conditions)
+	spec := schema.Spec
+	spec.Desired = displaySourceSpec(spec.Desired)
 	out := &consolev1.Schema{
 		Ref:                          objectRef(schema.ObjectMeta),
 		Phase:                        string(status.Phase),
@@ -37,7 +39,7 @@ func Schema(schema *operatorv1alpha1.PtahSchema) *consolev1.Schema {
 		LastSuccessfulReconciliation: timestamp(status.LastSuccessfulReconciliation),
 		NextReconciliation:           timestamp(status.NextReconciliationTime),
 		Gitops:                       gitOps(schema.ObjectMeta),
-		SpecYaml:                     specYAML(schema.Spec),
+		SpecYaml:                     specYAML(spec),
 		Journal:                      journal(status.Journal),
 		ReadRequest:                  readRequest(schema.ObjectMeta, status.LastReadRequest),
 	}
@@ -65,6 +67,7 @@ func Schema(schema *operatorv1alpha1.PtahSchema) *consolev1.Schema {
 			PlanUid:         string(applied.PlanRef.UID),
 			PlanFingerprint: applied.PlanFingerprint,
 			ArtifactDigest:  applied.ArtifactDigest,
+			Source:          planSource(applied.Source),
 			CompletedAt:     timestamp(&applied.CompletedAt),
 		}
 	}

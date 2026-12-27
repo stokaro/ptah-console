@@ -59,8 +59,7 @@ const failed = syncedMigration((m) => {
       }),
     ],
   }
-  m.lastRun = {
-    $typeName: "ptah.console.v1.MigrationRun",
+  m.lastRun = create(MigrationRunSchema, {
     outcome: "Failed",
     jobName: "journal-apply-1",
     jobUid: "uid-job",
@@ -69,7 +68,7 @@ const failed = syncedMigration((m) => {
     appliedVersions: [1n],
     message:
       "Migration 2 (Read Ledger) failed and committed nothing; 1 migration before it is recorded applied",
-  }
+  })
 })
 
 const journalPlan = create(MigrationPlanSchema, {

@@ -153,8 +153,7 @@ describe("timeline", () => {
   it("puts what the status says about the database on the database lane", () => {
     const migration = fromMigration(
       syncedMigration((m) => {
-        m.lastRun = {
-          $typeName: "ptah.console.v1.MigrationRun",
+        m.lastRun = create(MigrationRunSchema, {
           outcome: "Applied",
           jobName: "billing-apply-3",
           jobUid: "",
@@ -162,7 +161,7 @@ describe("timeline", () => {
           finishedAt: minutesAgo(29),
           appliedVersions: [3n, 4n],
           message: "",
-        }
+        })
       })
     )
     expect(
@@ -177,14 +176,13 @@ describe("originalError", () => {
   it("is a failed run's own account for a migration", () => {
     const migration = fromMigration(
       syncedMigration((m) => {
-        m.lastRun = {
-          $typeName: "ptah.console.v1.MigrationRun",
+        m.lastRun = create(MigrationRunSchema, {
           outcome: "Failed",
           jobName: "",
           jobUid: "",
           appliedVersions: [],
           message: "Migration 2 (Read Ledger) failed and committed nothing",
-        }
+        })
       })
     )
     expect(originalError(migration)).toMatchObject({
@@ -216,14 +214,13 @@ describe("originalError", () => {
   it("is none when nothing failed", () => {
     const applied = fromMigration(
       syncedMigration((m) => {
-        m.lastRun = {
-          $typeName: "ptah.console.v1.MigrationRun",
+        m.lastRun = create(MigrationRunSchema, {
           outcome: "Applied",
           jobName: "",
           jobUid: "",
           appliedVersions: [4n],
           message: "applied 4",
-        }
+        })
       })
     )
     expect(originalError(applied)).toBeUndefined()

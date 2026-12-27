@@ -3,7 +3,13 @@ import { screen, within } from "@testing-library/react"
 import { axe } from "jest-axe"
 import { describe, expect, it } from "vitest"
 
-import { PlanSourceSchema, SourceKind, SourceSchema } from "../../gen/ptah/console/v1/resources_pb"
+import {
+  PlanSourceSchema,
+  SchemaAppliedSchema,
+  SourceKind,
+  SourceSchema,
+} from "../../gen/ptah/console/v1/resources_pb"
+import { sourceComparison } from "../../model/source"
 import { minutesAgo, renderConsole, storedPlan, waitingSchema } from "../../test/console"
 
 const commit = "3f1c2b0a9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a"
@@ -28,7 +34,27 @@ const configMapSchema = waitingSchema((s) => {
     kind: SourceKind.CONFIG_MAP,
     requested: "app-schema",
     resolved: "ptah-source-0a1b2c3d4e5f6a7b8c9d0e1f",
+    configMapUid: "current-configmap-uid",
+    configMapResourceVersion: "31",
+    schemaFile: "schema.hcl",
+    resolvedBinding: {
+      kind: SourceKind.CONFIG_MAP,
+      revision: "current-configmap-uid",
+      contentDigest: content,
+    },
+    failure: {
+      type: "ReconciliationFailed",
+      message: "The ConfigMap cannot be read with this source policy.",
+    },
     contentDigest: content,
+  })
+  s.applied = create(SchemaAppliedSchema, {
+    planName: "applied-plan",
+    source: {
+      kind: SourceKind.CONFIG_MAP,
+      revision: "previous-configmap-uid",
+      contentDigest: content,
+    },
   })
 })
 
@@ -97,6 +123,14 @@ describe("A source with no verification policy", () => {
     expect(source).toHaveTextContent("app-schema")
     expect(source).toHaveTextContent("ptah-source-0a1b2c3d4e5f6a7b8c9d0e1f")
     expect(source).toHaveTextContent("Source policyNone")
+    expect(source).toHaveTextContent("ConfigMap UIDcurrent-configmap-uid")
+    expect(source).toHaveTextContent("Resource version31")
+    expect(source).toHaveTextContent("Schema fileschema.hcl")
+    expect(source).toHaveTextContent("Last applied planapplied-plan")
+    expect(source).toHaveTextContent("The same content was read from a different source.")
+    expect(source).toHaveTextContent(
+      "Source failureThe ConfigMap cannot be read with this source policy."
+    )
     expect(source).not.toHaveTextContent("Repository")
   })
 
@@ -218,5 +252,47 @@ describe("A source with no verification policy", () => {
     expect(bound).toHaveTextContent("Source policy")
     expect(bound).toHaveTextContent("Plan contract2")
     expect(bound).not.toHaveTextContent("Artifact")
+  })
+})
+
+describe("A plan compared with the last source resolution", () => {
+  const binding = create(PlanSourceSchema, {
+    kind: SourceKind.CONFIG_MAP,
+    revision: "uid-a",
+    contentDigest: content,
+    policyUid: "policy-uid",
+    policyDigest,
+  })
+  const current = create(SourceSchema, { kind: SourceKind.CONFIG_MAP, resolvedBinding: binding })
+
+  it.each([
+    [{}, "Matches the currently resolved source."],
+    [{ revision: "uid-b" }, "The same content was read from a different source."],
+    [{ contentDigest: "another" }, "The content of the same source differs."],
+    [
+      { policyUid: "new-policy", policyDigest: "new-digest" },
+      "The source policy differs from the one used to resolve the current source.",
+    ],
+    [
+      { revision: "uid-b", contentDigest: "another", policyDigest: "new-digest" },
+      "The source revision and content differ.",
+    ],
+  ])("describes a plan with binding changes %o", (change, message) => {
+    expect(
+      sourceComparison(current, { artifactDigest: "", source: { ...binding, ...change } })
+    ).toBe(message)
+  })
+
+  it("compares OCI artifacts by digest and reports missing bindings", () => {
+    const oci = create(SourceSchema, { kind: SourceKind.OCI, digest: pinned })
+    expect(sourceComparison(oci, { artifactDigest: pinned })).toBe(
+      "Matches the currently resolved source."
+    )
+    expect(sourceComparison(oci, { artifactDigest: download })).toBe(
+      "The artifact digest differs from the current source."
+    )
+    expect(sourceComparison(undefined, { artifactDigest: pinned })).toBe(
+      "The source binding is incomplete."
+    )
   })
 })

@@ -32,6 +32,7 @@ import {
   waitingForApproval,
   type ResourceView,
 } from "../model/resource"
+import { sourceComparison } from "../model/source"
 import { planReadCheck } from "../model/planreview"
 import { planSummary } from "./ApproverQueue"
 import { ApproveDialog, type ReviewedPlan } from "./ApproveDialog"
@@ -291,6 +292,15 @@ export function bindings(
     if (source.policyDigest) {
       rows.push({ name: "Source policy", value: shortDigest(source.policyDigest, 8) })
     }
+  }
+  if (digest || source) {
+    rows.push({
+      name: "Current source",
+      value: sourceComparison(resource.schema?.source ?? resource.migration?.source, {
+        artifactDigest: digest ?? "",
+        source,
+      }),
+    })
   }
   const created = schema?.createdAt ?? migration?.createdAt
   if (created) {

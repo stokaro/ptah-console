@@ -1,6 +1,9 @@
 package model
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"net/url"
 	"strings"
 
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
@@ -15,31 +18,39 @@ import (
 func schemaSource(schema *operatorv1alpha1.PtahSchema) *consolev1.Source {
 	spec, status := schema.Spec.Desired, schema.Status.Source
 	out := &consolev1.Source{ResolvedAt: timestamp(status.ResolvedAt), Policy: sourcePolicy(spec, status.SourcePolicy)}
+	out.Failure = schemaSourceFailure(index(schema.Status.Conditions))
 	switch {
 	case spec.ConfigMap != nil:
 		out.Kind, out.Requested = consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, spec.ConfigMap.Name
+		if revision := status.ConfigMap; revision != nil {
+			out.ConfigMapUid, out.ConfigMapResourceVersion = string(revision.UID), revision.ResourceVersion
+		}
 		if snapshot := status.Snapshot; snapshot != nil {
-			out.Resolved, out.ContentDigest = snapshot.Name, snapshot.ContentDigest
+			out.Resolved, out.ContentDigest, out.SchemaFile = snapshot.Name, snapshot.ContentDigest, snapshot.SchemaFile
+			bindResolved(out, out.ConfigMapUid, status.SourcePolicy)
 		}
 	case spec.Git != nil:
-		out.Kind, out.Requested, out.Ref, out.Path = consolev1.SourceKind_SOURCE_KIND_GIT, spec.Git.URL, gitRef(spec.Git.Ref), spec.Git.Path
+		out.Kind, out.Requested, out.Ref, out.Path = consolev1.SourceKind_SOURCE_KIND_GIT, sourceAddress(spec.Git.URL), gitRef(spec.Git.Ref), spec.Git.Path
 		if git := status.Git; git != nil {
 			out.Resolved, out.ContentDigest = git.Commit, git.ContentDigest
+			bindResolved(out, sourceRevision(git.URL, git.Path), status.SourcePolicy)
 		}
 	case spec.HTTPS != nil:
 		httpsSource(out, spec.HTTPS)
 		if download := status.HTTPS; download != nil {
 			out.Resolved, out.ContentDigest = download.Digest, download.ContentDigest
+			bindResolved(out, sourceRevision(download.URL, download.Path), status.SourcePolicy)
 		}
 	case spec.S3 != nil:
 		s3Source(out, spec.S3)
 		if object := status.S3; object != nil {
 			out.Resolved, out.ContentDigest, out.ResolvedVersion = object.Digest, object.ContentDigest, object.VersionID
+			bindResolved(out, sourceRevision(strings.TrimPrefix(object.Endpoint, "https://"), object.Bucket, object.Key, object.Path), status.SourcePolicy)
 		}
 	default:
-		out.Kind, out.SpecReference = consolev1.SourceKind_SOURCE_KIND_OCI, spec.OCIRef
-		out.Requested = firstOf(status.RequestedReference, spec.OCIRef)
-		out.Resolved, out.Digest, out.Verified = status.ResolvedReference, status.Digest, status.Verified
+		out.Kind, out.SpecReference = consolev1.SourceKind_SOURCE_KIND_OCI, sourceAddress(spec.OCIRef)
+		out.Requested = sourceAddress(firstOf(status.RequestedReference, spec.OCIRef))
+		out.Resolved, out.Digest, out.Verified = sourceAddress(status.ResolvedReference), status.Digest, status.Verified
 		out.VerifiedAt = timestamp(status.VerifiedAt)
 	}
 	return out
@@ -48,43 +59,155 @@ func schemaSource(schema *operatorv1alpha1.PtahSchema) *consolev1.Source {
 // migrationSource is the same for a migration, whose resolution is the
 // artifact binding every later operation reads.
 func migrationSource(migration *operatorv1alpha1.PtahMigration, c conditions) *consolev1.Source {
-	spec, artifact := migration.Spec.Artifact, migration.Status.Artifact
-	out := &consolev1.Source{Policy: sourcePolicy(spec, migration.Status.SourcePolicy)}
+	status := migration.Status
+	spec, artifact := migration.Spec.Artifact, status.Artifact
+	out := &consolev1.Source{Policy: sourcePolicy(spec, status.SourcePolicy)}
+	out.Failure = migrationSourceFailure(status.ActiveOperation, c)
 	switch {
 	case spec.ConfigMap != nil:
 		out.Kind, out.Requested = consolev1.SourceKind_SOURCE_KIND_CONFIG_MAP, spec.ConfigMap.Name
+		if revision := status.ConfigMap; revision != nil {
+			out.ConfigMapUid, out.ConfigMapResourceVersion = string(revision.UID), revision.ResourceVersion
+		}
 		if artifact != nil && artifact.Snapshot != nil {
 			out.Resolved, out.ContentDigest = artifact.Snapshot.Name, artifact.Snapshot.ContentDigest
+			bindResolved(out, out.ConfigMapUid, status.SourcePolicy)
 		}
 	case spec.Git != nil:
-		out.Kind, out.Requested, out.Ref, out.Path = consolev1.SourceKind_SOURCE_KIND_GIT, spec.Git.URL, gitRef(spec.Git.Ref), spec.Git.Path
+		out.Kind, out.Requested, out.Ref, out.Path = consolev1.SourceKind_SOURCE_KIND_GIT, sourceAddress(spec.Git.URL), gitRef(spec.Git.Ref), spec.Git.Path
 		if artifact != nil && artifact.Git != nil {
 			out.Resolved, out.ContentDigest = artifact.Git.Commit, artifact.Git.ContentDigest
+			bindResolved(out, sourceRevision(artifact.Git.URL, artifact.Git.Path), status.SourcePolicy)
 		}
 	case spec.HTTPS != nil:
 		httpsSource(out, spec.HTTPS)
 		if artifact != nil && artifact.HTTPS != nil {
 			out.Resolved, out.ContentDigest = artifact.HTTPS.Digest, artifact.HTTPS.ContentDigest
+			bindResolved(out, sourceRevision(artifact.HTTPS.URL, artifact.HTTPS.Path), status.SourcePolicy)
 		}
 	case spec.S3 != nil:
 		s3Source(out, spec.S3)
 		if artifact != nil && artifact.S3 != nil {
 			out.Resolved, out.ContentDigest, out.ResolvedVersion = artifact.S3.Digest, artifact.S3.ContentDigest, artifact.S3.VersionID
+			bindResolved(out, sourceRevision(strings.TrimPrefix(artifact.S3.Endpoint, "https://"), artifact.S3.Bucket, artifact.S3.Key, artifact.S3.Path), status.SourcePolicy)
 		}
 	default:
-		out.Kind, out.Requested, out.SpecReference = consolev1.SourceKind_SOURCE_KIND_OCI, spec.OCIRef, spec.OCIRef
+		out.Kind = consolev1.SourceKind_SOURCE_KIND_OCI
+		out.Requested = sourceAddress(spec.OCIRef)
+		out.SpecReference = out.Requested
 		if artifact != nil {
-			out.Resolved, out.Digest = artifact.ResolvedReference, artifact.Digest
+			out.Resolved, out.Digest = sourceAddress(artifact.ResolvedReference), artifact.Digest
 			out.Verified = c.is(operatorv1alpha1.ConditionArtifactVerified, metav1.ConditionTrue)
 		}
 	}
 	return out
 }
 
+// sourceAddress keeps the host and path. Parse failures are kept out of the
+// response, since a malformed address can still carry user information.
+func sourceAddress(address string) string {
+	if address == "" {
+		return ""
+	}
+	// OCI references may omit the scheme. Parse their registry as authority
+	// so a tag's colon and a digest's @ keep their meanings in the path.
+	scheme, _, hasScheme := strings.Cut(address, "://")
+	if !hasScheme || strings.ContainsAny(scheme, "/?#") {
+		address = "//" + address
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Host == "" || parsed.Opaque != "" {
+		return ""
+	}
+	parsed.User = nil
+	parsed.RawQuery, parsed.Fragment, parsed.RawFragment, parsed.ForceQuery = "", "", "", false
+	return strings.TrimPrefix(parsed.String(), "//")
+}
+
+func displaySourceSpec(spec operatorv1alpha1.SourceSpec) operatorv1alpha1.SourceSpec {
+	spec.OCIRef = sourceAddress(spec.OCIRef)
+	if spec.Git != nil {
+		git := *spec.Git
+		git.URL = sourceAddress(git.URL)
+		spec.Git = &git
+	}
+	if spec.HTTPS != nil {
+		https := *spec.HTTPS
+		https.URL = sourceAddress(https.URL)
+		spec.HTTPS = &https
+	}
+	if spec.S3 != nil {
+		s3 := *spec.S3
+		s3.Endpoint = sourceAddress(s3.Endpoint)
+		spec.S3 = &s3
+	}
+	return spec
+}
+
+// sourceRevision mirrors the operator's GitRevision, HTTPSRevision and
+// S3Revision using the resolved address and path, before display redaction.
+func sourceRevision(parts ...string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(strings.Join(parts, "\n"))))
+}
+
+func bindResolved(out *consolev1.Source, revision string, policy *operatorv1alpha1.SourcePolicyBinding) {
+	if revision == "" || out.ContentDigest == "" {
+		return
+	}
+	out.ResolvedBinding = &consolev1.PlanSource{Kind: out.Kind, Revision: revision, ContentDigest: out.ContentDigest}
+	if policy != nil {
+		out.ResolvedBinding.PolicyUid, out.ResolvedBinding.PolicyDigest = string(policy.UID), policy.Digest
+	}
+}
+
+func schemaSourceFailure(c conditions) *consolev1.Condition {
+	resolved := c[operatorv1alpha1.ConditionArtifactResolved]
+	failure := c[operatorv1alpha1.ConditionReconciliationFailed]
+	if failure.Status == metav1.ConditionTrue &&
+		((resolved.Status == metav1.ConditionFalse && resolved.Reason == string(operatorv1alpha1.ReasonResolveFailed)) ||
+			(resolved.Status == metav1.ConditionUnknown && resolved.Reason == string(operatorv1alpha1.ReasonRefreshFailed)) ||
+			sourceStepFailed(failure.Message)) {
+		return toConditions([]metav1.Condition{failure})[0]
+	}
+	return verificationRefusal(c)
+}
+
+func migrationSourceFailure(operation *operatorv1alpha1.MigrationOperationStatus, c conditions) *consolev1.Condition {
+	progressing := c[operatorv1alpha1.ConditionMigrationProgressing]
+	if progressing.Reason == string(operatorv1alpha1.ReasonOperationFailed) &&
+		(sourceStepFailed(progressing.Message) || (progressing.Status == metav1.ConditionTrue &&
+			operation != nil && operation.Type == operatorv1alpha1.MigrationOperationResolve)) {
+		return toConditions([]metav1.Condition{progressing})[0]
+	}
+	return verificationRefusal(c)
+}
+
+func verificationRefusal(c conditions) *consolev1.Condition {
+	verified := c[operatorv1alpha1.ConditionArtifactVerified]
+	if verified.Status == metav1.ConditionFalse && verified.Reason == string(operatorv1alpha1.ReasonPolicyRefused) {
+		return toConditions([]metav1.Condition{verified})[0]
+	}
+	return nil
+}
+
+func sourceStepFailed(message string) bool {
+	step, detail, found := strings.Cut(strings.TrimPrefix(message, "the "), " step ")
+	if !found || !strings.HasPrefix(message, "the ") {
+		return false
+	}
+	switch step {
+	case "validate-source-authority", "fetch-schema", "fetch-migrations", "copy-source-snapshot", "fetch-git-source", "fetch-https-source", "fetch-s3-source":
+		return strings.HasPrefix(detail, "refused the source's access, so the run never started: ") ||
+			(strings.HasPrefix(detail, "exited ") && strings.HasSuffix(detail, ", so the run never started"))
+	default:
+		return false
+	}
+}
+
 // httpsSource is what the spec of an HTTPS source names: the download, the
 // digest it is pinned to, and what it selects.
 func httpsSource(out *consolev1.Source, spec *operatorv1alpha1.HTTPSSourceSpec) {
-	out.Kind, out.Requested, out.Path = consolev1.SourceKind_SOURCE_KIND_HTTPS, spec.URL, spec.Path
+	out.Kind, out.Requested, out.Path = consolev1.SourceKind_SOURCE_KIND_HTTPS, sourceAddress(spec.URL), spec.Path
 	out.Format, out.Digest = string(spec.Format), spec.Digest
 }
 
@@ -94,7 +217,7 @@ func httpsSource(out *consolev1.Source, spec *operatorv1alpha1.HTTPSSourceSpec) 
 // pinned to, and what it selects.
 func s3Source(out *consolev1.Source, spec *operatorv1alpha1.S3SourceSpec) {
 	out.Kind, out.Requested, out.Path = consolev1.SourceKind_SOURCE_KIND_S3, "s3://"+spec.Bucket+"/"+spec.Key, spec.Path
-	out.Endpoint, out.Region, out.Ref = spec.Endpoint, spec.Region, spec.VersionID
+	out.Endpoint, out.Region, out.Ref = sourceAddress(spec.Endpoint), spec.Region, spec.VersionID
 	out.Format, out.Digest = string(spec.Format), spec.Digest
 }
 
