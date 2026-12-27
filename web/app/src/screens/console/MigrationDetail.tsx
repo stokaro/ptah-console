@@ -135,7 +135,7 @@ export function MigrationDetail({ namespace, name, tab, onTab }: MigrationDetail
         {tab === "history" ? (
           <>
             <div className="grid gap-4 lg:grid-cols-2">
-              <LastRunCard run={run} now={now} />
+              <LastRunCard run={run} unresolved={unresolved} now={now} />
               <SupportedActions
                 namespace={namespace}
                 unresolved={unresolved}
@@ -264,7 +264,57 @@ function HistoryCard({
   )
 }
 
-function LastRunCard({ run, now }: { run?: MigrationRun; now: Date }) {
+function LastRunCard({
+  run,
+  unresolved,
+  now,
+}: {
+  run?: MigrationRun
+  unresolved?: UnresolvedRun
+  now: Date
+}) {
+  const needsAcknowledgment = Boolean(
+    run?.operationId && unresolved?.operationId === run.operationId
+  )
+  const authorization = run?.authorization
+  const identity: [string, ReactNode][] = []
+  if (run?.operationId) {
+    identity.push(["Run ID", <Mono key="id" value={run.operationId} />])
+  }
+  if (run?.planName) {
+    identity.push(["Plan", <Mono key="p" value={run.planName} />])
+  }
+  if (run?.planUid) {
+    identity.push(["Plan UID", <Mono key="pu" value={run.planUid} />])
+  }
+  if (run?.planFingerprint) {
+    identity.push(["Plan fingerprint", <Mono key="pf" value={run.planFingerprint} />])
+  }
+  if (run?.jobUid) {
+    identity.push(["Job UID", <Mono key="ju" value={run.jobUid} />])
+  }
+  if (run?.operationId || run?.targetIdentityReported) {
+    identity.push([
+      "Database identity",
+      run.targetIdentityReported ? (
+        <Mono key="db" value={run.targetIdentityDigest} />
+      ) : (
+        "The run did not report a database identity."
+      ),
+    ])
+  }
+  if (run?.executionBindingId) {
+    identity.push(["Execution binding", <Mono key="eb" value={run.executionBindingId} />])
+  }
+  if (authorization?.kind === "Policy") {
+    identity.push(["Authorized by", "Apply policy"])
+  } else if (authorization?.kind === "Approval") {
+    identity.push(["Authorized by", authorization.approver || "Approval"])
+    identity.push(["Approval", <Mono key="an" value={authorization.approvalName} />])
+    identity.push(["Approval UID", <Mono key="au" value={authorization.approvalUid} />])
+    identity.push(["Approved at", <When key="aa" at={authorization.approvedAt} now={now} />])
+  }
+
   return (
     <Card title="Last run">
       {run ? (
@@ -273,10 +323,18 @@ function LastRunCard({ run, now }: { run?: MigrationRun; now: Date }) {
             [
               "Outcome",
               <Pill key="o" tone={runTone(run.outcome)}>
-                {run.outcome}
+                {run.outcome === "Unknown" ? "Outcome unknown" : run.outcome}
               </Pill>,
             ],
             ["What happened", run.message || <span className="text-mute">–</span>],
+            ...(needsAcknowledgment
+              ? ([
+                  [
+                    "Next step",
+                    "Read the migration history, then acknowledge this run under Supported actions.",
+                  ],
+                ] as [string, ReactNode][])
+              : []),
             ...(run.failure
               ? ([["Stopped at", whereStopped(run.failure)]] as [string, ReactNode][])
               : []),
@@ -295,6 +353,7 @@ function LastRunCard({ run, now }: { run?: MigrationRun; now: Date }) {
             ["Job", <Mono key="j" value={run.jobName} />],
             ["Started", <When key="s" at={run.startedAt} now={now} />],
             ["Finished", <When key="f" at={run.finishedAt} now={now} />],
+            ...identity,
           ]}
         />
       ) : (

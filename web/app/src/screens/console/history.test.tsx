@@ -5,14 +5,13 @@ import { axe } from "jest-axe"
 import { describe, expect, it } from "vitest"
 
 import { Evidence } from "../../gen/ptah/console/v1/diagnostics_pb"
-import { JournalSchema } from "../../gen/ptah/console/v1/resources_pb"
+import { JournalSchema, MigrationRunSchema } from "../../gen/ptah/console/v1/resources_pb"
 import { minutesAgo, renderConsole, syncedMigration } from "../../test/console"
 
 const failed = syncedMigration((m) => {
   m.ref!.name = "journal"
   m.ref!.uid = "uid-journal"
-  m.lastRun = {
-    $typeName: "ptah.console.v1.MigrationRun",
+  m.lastRun = create(MigrationRunSchema, {
     outcome: "Failed",
     jobName: "journal-apply-1",
     jobUid: "uid-job",
@@ -20,7 +19,7 @@ const failed = syncedMigration((m) => {
     finishedAt: minutesAgo(5),
     appliedVersions: [],
     message: "Migration 2 (Read Ledger) failed and committed nothing",
-  }
+  })
 })
 
 const diagnostics = {

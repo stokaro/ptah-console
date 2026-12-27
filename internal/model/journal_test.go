@@ -73,6 +73,7 @@ func TestAStoppedRunSaysWhereItStopped(t *testing.T) {
 		Entries: []operatorv1alpha1.JournalEntry{{
 			Type: operatorv1alpha1.JournalRunFinished, At: at(9), StartedAt: &migration.Status.LastRun.StartedAt,
 			Outcome: operatorv1alpha1.JournalPartial, AppliedVersions: 1, Failure: failure,
+			OperationID: "op-1", PlanUID: "plan-a", JobName: "apply-a", JobUID: "job-a",
 		}, {
 			Type: operatorv1alpha1.JournalRunAcknowledged, At: at(20), Acknowledgment: "ack-run", AcknowledgedBy: "bob",
 		}},
@@ -83,7 +84,8 @@ func TestAStoppedRunSaysWhereItStopped(t *testing.T) {
 	want := &consolev1.RunFailure{Version: 2, Statement: 1, Statements: 3, SqlState: "23505"}
 	c.Assert(got.GetLastRun().GetFailure(), qt.CmpEquals(protocmp.Transform()), want)
 	c.Assert(got.GetJournal().GetEntries(), qt.CmpEquals(protocmp.Transform()), []*consolev1.JournalEntry{
-		{Type: "RunFinished", At: pb(9), StartedAt: pb(8), Outcome: "Partial", AppliedVersions: 1, Failure: want},
+		{Type: "RunFinished", At: pb(9), StartedAt: pb(8), Outcome: "Partial", AppliedVersions: 1, Failure: want,
+			OperationId: "op-1", PlanUid: "plan-a", JobName: "apply-a", JobUid: "job-a"},
 		{Type: "RunAcknowledged", At: pb(20), Acknowledgment: "ack-run", AcknowledgedBy: "bob"},
 	})
 }
@@ -100,4 +102,36 @@ func TestNoJournalIsNotAnEmptyOne(t *testing.T) {
 	empty.Status.Journal = &operatorv1alpha1.LifecycleJournal{CoveredSince: at(0)}
 	c.Assert(model.Schema(empty).GetJournal(), qt.CmpEquals(protocmp.Transform()),
 		&consolev1.Journal{CoveredSince: pb(0), Entries: make([]*consolev1.JournalEntry, 0)})
+}
+
+func TestMigrationRunProvenance(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	approved := at(6)
+	migration := &operatorv1alpha1.PtahMigration{}
+	migration.Status.LastRun = &operatorv1alpha1.MigrationRunStatus{
+		OperationID: "op-1", PlanRef: &operatorv1alpha1.ImmutableObjectReference{Name: "billing-plan", UID: "plan-a"},
+		PlanFingerprint: "sha256:plan", TargetIdentityDigest: "sha256:database", ExecutionBindingID: "execution-a",
+		Authorization: &operatorv1alpha1.MigrationRunAuthorizationStatus{
+			Kind:        operatorv1alpha1.MigrationRunAuthorizedByApproval,
+			ApprovalRef: &operatorv1alpha1.ImmutableObjectReference{Name: "approval", UID: "approval-a"},
+			Approver:    &operatorv1alpha1.ApprovalIdentity{Username: "alice"}, ApprovedAt: &approved,
+		},
+	}
+
+	run := model.Migration(migration).GetLastRun()
+
+	c.Assert(run.GetOperationId(), qt.Equals, "op-1")
+	c.Assert(run.GetPlanName(), qt.Equals, "billing-plan")
+	c.Assert(run.GetPlanUid(), qt.Equals, "plan-a")
+	c.Assert(run.GetPlanFingerprint(), qt.Equals, "sha256:plan")
+	c.Assert(run.GetTargetIdentityReported(), qt.IsTrue)
+	c.Assert(run.GetTargetIdentityDigest(), qt.Equals, "sha256:database")
+	c.Assert(run.GetExecutionBindingId(), qt.Equals, "execution-a")
+	c.Assert(run.GetAuthorization(), qt.CmpEquals(protocmp.Transform()), &consolev1.MigrationRunAuthorization{
+		Kind: "Approval", ApprovalName: "approval", ApprovalUid: "approval-a", Approver: "alice", ApprovedAt: pb(6),
+	})
+
+	migration.Status.LastRun.TargetIdentityDigest = ""
+	c.Assert(model.Migration(migration).GetLastRun().GetTargetIdentityReported(), qt.IsFalse)
 }
