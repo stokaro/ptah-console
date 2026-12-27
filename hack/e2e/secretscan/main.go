@@ -1,5 +1,4 @@
-// Command secretscan refuses an acceptance artifact that holds a password the
-// lab made. Every password the rows type is a fact whose name ends in
+// Command secretscan refuses an acceptance artifact that holds a lab credential. Every password the rows type is a fact whose name ends in
 // _PASSWORD (hack/e2e/lib.sh writes them, web/e2e/lab.ts reads them).
 // secretscan looks for each one in the files it is given: inside zip archives,
 // which is how Playwright stores a trace and how the HTML report keeps its
@@ -52,6 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("secretscan", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	factsPath := flags.String("facts", "", "the facts file the lab wrote")
+	recordedPath := flags.String("recorded", "", "runtime credential facts to redact before scanning")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -64,7 +64,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "secretscan:", err)
 		return 1
 	}
-	s := &scan{secrets: secrets}
+	var recorded []secret
+	if *recordedPath != "" {
+		recorded, err = readFacts(*recordedPath)
+		if err != nil {
+			fmt.Fprintln(stderr, "secretscan:", err)
+			return 1
+		}
+	}
+	secrets = append(secrets, recorded...)
+	s := &scan{secrets: secrets, recorded: recorded}
 	out := &redacting{w: stdout, secrets: secrets}
 	if len(secrets) == 0 {
 		fmt.Fprintf(out, "secretscan: %s records no password, so nothing the rows typed can be in the artifact\n", *factsPath)
@@ -83,8 +92,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	for _, f := range s.findings {
 		fmt.Fprintf(out, "%s: holds %s, %s\n", f.where, f.fact, f.encoding)
 	}
-	fmt.Fprintf(out, "secretscan: looked for %d passwords in %d files and %d archive entries and decoded streams: %s\n",
-		len(secrets), s.files, s.decoded, found(len(s.findings)))
+	label := "passwords"
+	if len(recorded) > 0 {
+		label = "lab credentials"
+	}
+	fmt.Fprintf(out, "secretscan: looked for %d %s in %d files and %d archive entries and decoded streams: %s\n",
+		len(secrets), label, s.files, s.decoded, found(len(s.findings)))
 	if len(s.findings) > 0 {
 		return 1
 	}
@@ -130,7 +143,8 @@ func readFacts(path string) ([]secret, error) {
 			// The line itself is not printed: it may be a value.
 			return nil, fmt.Errorf("line %d of %s is not NAME=value", i+1, path)
 		}
-		if !strings.HasSuffix(name, "_PASSWORD") {
+		if !strings.HasSuffix(name, "_PASSWORD") && !strings.HasSuffix(name, "_TOKEN") &&
+			!strings.HasSuffix(name, "_COOKIE") && !strings.HasSuffix(name, "_CREDENTIAL") {
 			continue
 		}
 		if len(value) < minLength {
@@ -197,6 +211,7 @@ type finding struct {
 
 type scan struct {
 	secrets  []secret
+	recorded []secret
 	files    int
 	decoded  int
 	findings []finding
@@ -220,8 +235,7 @@ func (s *scan) walk(root string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		s.files++
-		return s.look(root, data, 0)
+		return s.scanFile(root, data, info.Mode())
 	}
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -246,9 +260,20 @@ func (s *scan) walk(root string, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Join(root, name), err)
 		}
-		s.files++
-		return s.look(filepath.Join(root, filepath.FromSlash(name)), data, 0)
+		return s.scanFile(filepath.Join(root, filepath.FromSlash(name)), data, entry.Type())
 	})
+}
+
+func (s *scan) scanFile(path string, data []byte, mode fs.FileMode) error {
+	s.files++
+	if len(s.recorded) > 0 && mode&os.ModeSymlink == 0 {
+		var err error
+		data, err = scrubFile(path, data, s.recorded)
+		if err != nil {
+			return fmt.Errorf("redact %s: %w", path, err)
+		}
+	}
+	return s.look(path, data, 0)
 }
 
 // base64Data is a data URL's payload, as the HTML report embeds its steps.
