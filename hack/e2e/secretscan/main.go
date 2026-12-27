@@ -235,7 +235,7 @@ func (s *scan) walk(root string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return s.scanFile(root, data, false)
+		return s.scanFile(root, data, info.Mode())
 	}
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -260,13 +260,13 @@ func (s *scan) walk(root string, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", filepath.Join(root, name), err)
 		}
-		return s.scanFile(filepath.Join(root, filepath.FromSlash(name)), data, entry.Type()&os.ModeSymlink != 0)
+		return s.scanFile(filepath.Join(root, filepath.FromSlash(name)), data, entry.Type())
 	})
 }
 
-func (s *scan) scanFile(path string, data []byte, link bool) error {
+func (s *scan) scanFile(path string, data []byte, mode fs.FileMode) error {
 	s.files++
-	if len(s.recorded) > 0 && !link {
+	if len(s.recorded) > 0 && mode&os.ModeSymlink == 0 {
 		var err error
 		data, err = scrubFile(path, data, s.recorded)
 		if err != nil {
