@@ -18,6 +18,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -258,6 +260,76 @@ func TestAnOIDCConsoleImpersonatesNobody(t *testing.T) {
 	c.Assert(bound, qt.DeepEquals, want)
 }
 
+func TestDelegatedOIDCKeepsTheExactAccountImpersonationRules(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	overlay := filepath.Join(t.TempDir(), "delegated.yaml")
+	c.Assert(os.WriteFile(overlay, []byte(`passwords: {secretName: ""}
+oidc:
+  enabled: true
+  delegated: true
+  issuerURL: https://login.example.com
+  clientID: ptah-console
+  accountBindings:
+    - issuer: https://login.example.com
+      subject: alex-oidc
+      accountID: alex
+`), 0o600), qt.IsNil)
+	all := objects(t, mustRender(t, values("minimal"), overlay))
+	configMaps := ofKind(all, "ConfigMap")
+	c.Assert(configMaps, qt.HasLen, 1)
+	text, _, _ := unstructured.NestedString(configMaps[0].Object, "data", "configuration.yaml")
+	config, err := accounts.ParseConfig([]byte(text))
+	c.Assert(err, qt.IsNil)
+	id, ok := config.OIDC.BoundAccountID("https://login.example.com", "alex-oidc")
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(id, qt.Equals, "alex")
+	roles := ofKind(all, "ClusterRole")
+	c.Assert(roles, qt.HasLen, 1)
+	role := convert[rbacv1.ClusterRole](t, roles[0])
+	c.Assert(role.Rules, qt.DeepEquals, []rbacv1.PolicyRule{{
+		Verbs: []string{"impersonate"}, APIGroups: []string{""}, Resources: []string{"users"},
+		ResourceNames: []string{"ptah-console:prod:alex"},
+	}})
+}
+
+func TestNativeConnectorHAEnablesOnlyThePrivatePeerListener(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	overlay := filepath.Join(t.TempDir(), "native-ha.yaml")
+	c.Assert(os.WriteFile(overlay, []byte(`replicaCount: 2
+state:
+  secretName: console-state
+  peerTLSSecret: console-peers
+  peerServerName: console-peer.example.test
+nativeTargets:
+  - id: private
+    displayName: Private
+    apiServer: https://api.example.test
+    serverName: api.example.test
+    caBundle: configured-ca
+    provider:
+      issuerURL: https://sso.example.test
+      clientID: private
+    connector:
+      credentialSHA256: "1111111111111111111111111111111111111111111111111111111111111111"
+      expiresAt: "2030-01-01T00:00:00Z"
+`), 0o600), qt.IsNil)
+	all := objects(t, mustRender(t, values("oidc"), overlay))
+	deployments := ofKind(all, "Deployment")
+	c.Assert(deployments, qt.HasLen, 1)
+	deployment := convert[appsv1.Deployment](t, deployments[0])
+	c.Assert(*deployment.Spec.Replicas, qt.Equals, int32(2))
+	c.Assert(deployment.Spec.Strategy.Type, qt.Equals, appsv1.RollingUpdateDeploymentStrategyType)
+	c.Assert(deployment.Spec.Template.Spec.Containers[0].Args, qt.Contains, "--peer-address=$(PTAH_CONSOLE_POD_IP)")
+	c.Assert(deployment.Spec.Template.Spec.Containers[0].Args, qt.Contains, "--peer-server-name=console-peer.example.test")
+	services := ofKind(all, "Service")
+	c.Assert(services, qt.HasLen, 1)
+	service := convert[corev1.Service](t, services[0])
+	c.Assert(service.Spec.Ports, qt.HasLen, 1)
+	c.Assert(service.Spec.Ports[0].Name, qt.Not(qt.Equals), "peers")
+}
+
 // Each account is bound to the roles it was given, in every namespace of the
 // ceiling and in no other.
 func TestEachAccountGetsItsRolesInEveryNamespace(t *testing.T) {
@@ -356,7 +428,7 @@ func TestEachRefusal(t *testing.T) {
 			says: `/approverClusterRole.*'not' failed`},
 		{name: "a system: role as the approver role", overlay: "approverClusterRole: 'system:aggregate-to-admin'",
 			says: `/approverClusterRole.*'not' failed`},
-		{name: "two replicas", overlay: "replicaCount: 2", says: `/replicaCount.*maximum`},
+		{name: "two replicas without shared state", overlay: "replicaCount: 2", says: `replicaCount: multiple replicas need a PostgreSQL state Secret`},
 		{name: "a pull secret given as a bare name", overlay: "imagePullSecrets: [ghcr-pull]",
 			says: `/imagePullSecrets/0.*got string, want object`},
 		{name: "the same id twice",

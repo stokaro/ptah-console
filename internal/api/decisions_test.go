@@ -24,7 +24,6 @@ import (
 	"github.com/stokaro/ptah-console/internal/api"
 	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
-	"github.com/stokaro/ptah-console/internal/decision"
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 	"github.com/stokaro/ptah-console/internal/gen/ptah/console/v1/consolev1connect"
 	"github.com/stokaro/ptah-console/internal/kube"
@@ -147,7 +146,7 @@ func decisionServiceReading(
 	store := session.NewStore(session.Options{})
 	server := connect.NewServer(session.Interceptor(store, session.Cookies{}))
 	consolev1connect.RegisterDecisionServiceHandler(server,
-		api.NewDecisionService(staticFactory{built}, api.Scope{}, decision.NewLedger(), audit.New(log)))
+		api.NewDecisionService(staticFactory{built}, api.Scope{}, audit.New(log)))
 	return decisions{
 		client: consolev1connect.NewDecisionServiceClient(connect.NewClient(connectinprocess.New(server))),
 		ctx:    signedIn(t, store), store: built, audit: log, mu: &mu, creates: &creates,
@@ -265,7 +264,15 @@ func TestApproveSchemaPlanReportsEachOutcome(t *testing.T) {
 			c.Assert(lines, qt.HasLen, 1)
 			c.Assert(lines[0]["action"], qt.Equals, "approve-schema-plan")
 			c.Assert(lines[0]["planFingerprint"], qt.Equals, request.GetPlanFingerprint())
+			assertReplyDetailAbsentFromAudit(t, test.sent, test.message, lines[0]["reason"])
 		})
+	}
+}
+
+func assertReplyDetailAbsentFromAudit(t *testing.T, sent int, message string, reason any) {
+	t.Helper()
+	if sent > 0 && message != "" {
+		qt.New(t).Assert(reason, qt.Not(qt.Contains), message)
 	}
 }
 
@@ -600,7 +607,7 @@ func decisionsWithGet(t *testing.T, get func(context.Context, client.WithWatch, 
 	store := session.NewStore(session.Options{})
 	server := connect.NewServer(session.Interceptor(store, session.Cookies{}))
 	consolev1connect.RegisterDecisionServiceHandler(server,
-		api.NewDecisionService(staticFactory{built}, api.Scope{}, decision.NewLedger(), audit.Discard()))
+		api.NewDecisionService(staticFactory{built}, api.Scope{}, audit.Discard()))
 	return decisions{
 		client: consolev1connect.NewDecisionServiceClient(connect.NewClient(connectinprocess.New(server))),
 		ctx:    signedIn(t, store), store: built,

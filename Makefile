@@ -29,7 +29,7 @@ ENVTEST_KUBERNETES_VERSION ?= 1.37.0
 ENVTEST_INDEX ?= https://raw.githubusercontent.com/kubernetes-sigs/controller-tools/1031496fc98a4f51010c3bdfdeb57b5d67bea7bd/envtest-releases.yaml
 ENVTEST_BIN_DIR ?=
 
-.PHONY: release-check chart-conform build build-linux image image-agent require-docker-context build-go test test-web-go vet fmt-check verify-go-mod check \
+.PHONY: release-check chart-conform build build-linux image image-agent require-docker-context build-go test test-web-go vet fmt-check verify-go-mod check envtest-assets \
 	web-storybook lint lint-golangci lint-qtlint lint-nolintguard lint-teststyle vulncheck \
 	web-install web-build web-lint web-test web-size web-check embed-smoke \
 	generate verify-generated buf-lint buf-breaking contract test-envtest verify \
@@ -40,6 +40,7 @@ ENVTEST_BIN_DIR ?=
 build: web-build
 	$(GO) build -trimpath -tags with_frontend -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console ./cmd/ptah-console
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console-agent ./cmd/ptah-console-agent
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console-connector ./cmd/ptah-console-connector
 
 # The binary with the web app for Linux, for an image: ARCH is the image's
 # architecture, the build machine's by default.
@@ -47,6 +48,7 @@ ARCH ?= $(shell $(GO) env GOARCH)
 build-linux: web-build
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -tags with_frontend -ldflags "$(LDFLAGS)" \
 		-o $(BIN)/linux_$(ARCH)/ptah-console ./cmd/ptah-console
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -o $(BIN)/linux_$(ARCH)/ptah-console-connector ./cmd/ptah-console-connector
 
 # The image, built on the Docker context DOCKER_CONTEXT names, from a context
 # that holds the Dockerfile and the binary alone.
@@ -54,7 +56,7 @@ IMAGE ?= ptah-console:dev
 image: require-docker-context build-linux
 	@context=$$(mktemp -d); \
 	mkdir -p "$$context/linux/$(ARCH)" && \
-	cp Dockerfile "$$context"/ && cp $(BIN)/linux_$(ARCH)/ptah-console "$$context/linux/$(ARCH)/" && \
+	cp Dockerfile "$$context"/ && cp $(BIN)/linux_$(ARCH)/ptah-console $(BIN)/linux_$(ARCH)/ptah-console-connector "$$context/linux/$(ARCH)/" && \
 	docker build --platform linux/$(ARCH) --build-arg VERSION=$(VERSION) --build-arg REVISION=$(COMMIT) \
 		--tag $(IMAGE) "$$context"; \
 	status=$$?; rm -rf "$$context"; exit $$status
@@ -80,6 +82,7 @@ require-docker-context:
 build-go:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console ./cmd/ptah-console
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console-agent ./cmd/ptah-console-agent
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN)/ptah-console-connector ./cmd/ptah-console-connector
 
 test: test-web-go
 	$(GO) test -race -count=1 ./...
@@ -191,10 +194,13 @@ contract: buf-lint buf-breaking verify-generated
 
 # The packages under test/envtest against a real kube-apiserver and etcd. A
 # missing control plane fails here instead of skipping.
-test-envtest:
-	@assets="$$($(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) \
+envtest-assets:
+	@$(GO) run sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION) \
 		use $(ENVTEST_KUBERNETES_VERSION) --index "$(ENVTEST_INDEX)" \
-		$(if $(ENVTEST_BIN_DIR),--bin-dir "$(abspath $(ENVTEST_BIN_DIR))") -p path)" || exit $$?; \
+		$(if $(ENVTEST_BIN_DIR),--bin-dir "$(abspath $(ENVTEST_BIN_DIR))") -p path
+
+test-envtest:
+	@assets="$$($(MAKE) --no-print-directory envtest-assets)" || exit $$?; \
 	KUBEBUILDER_ASSETS="$$assets" PTAH_CONSOLE_REQUIRE_ENVTEST=1 $(GO) test -count=1 -timeout=10m ./test/envtest/...
 
 # Everything CI runs.

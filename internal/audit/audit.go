@@ -4,11 +4,12 @@
 // A line names who acted (the Console account and the Kubernetes identity
 // the API server saw), what they did to which object, under which plan, and
 // how it ended, with the API server's own audit ID when it gave one. The
-// fields are fixed: there is no free-form payload, so a line cannot carry SQL,
-// a token, a password or a request body, whatever a caller passes.
+// fields are fixed. Callers record operation identifiers and console-owned
+// reason text, and keep submitted values and API error details out of the audit.
 package audit
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ const (
 	Forbidden   = "forbidden"
 	PlanChanged = "plan-changed"
 	Unknown     = "unknown"
+	Unavailable = "unavailable"
 	Failed      = "failed"
 )
 
@@ -61,22 +63,30 @@ type Event struct {
 
 // Logger writes events.
 type Logger struct {
-	log *slog.Logger
+	log     slog.Handler
+	history *History
+}
+
+// WithHistory keeps the existing audit stream and also records action
+// history in the configured database.
+func (l *Logger) WithHistory(history *History) *Logger {
+	return &Logger{log: l.log, history: history}
 }
 
 // New writes JSON lines to w.
 func New(w io.Writer) *Logger {
-	return &Logger{log: slog.New(slog.NewJSONHandler(w, nil))}
+	return &Logger{log: slog.NewJSONHandler(w, nil)}
 }
 
 // Discard drops every event, for tests that do not look at the audit.
 func Discard() *Logger {
-	return &Logger{log: slog.New(slog.DiscardHandler)}
+	return &Logger{log: slog.DiscardHandler}
 }
 
 // Record writes one event.
 func (l *Logger) Record(ctx context.Context, event Event) {
-	l.log.LogAttrs(ctx, slog.LevelInfo, "audit",
+	at := time.Now().UTC()
+	fields := []slog.Attr{
 		slog.String("action", event.Action),
 		slog.String("outcome", event.Outcome),
 		slog.String("account", event.AccountID),
@@ -94,6 +104,14 @@ func (l *Logger) Record(ctx context.Context, event Event) {
 		slog.String("auditID", event.AuditID),
 		slog.String("reason", event.Reason),
 		slog.String("address", event.Address),
-		slog.Time("at", time.Now().UTC()),
-	)
+		slog.Time("at", at),
+	}
+	record := slog.NewRecord(at, slog.LevelInfo, "audit", 0)
+	record.AddAttrs(fields...)
+	_ = l.log.Handle(ctx, record)
+	if l.history != nil {
+		var line bytes.Buffer
+		_ = slog.NewJSONHandler(&line, nil).Handle(ctx, record)
+		l.history.record(ctx, line.Bytes())
+	}
 }

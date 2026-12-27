@@ -296,6 +296,14 @@ var (
 // credential's verifier, valid for validity from the completion, and removes
 // the enrollment.
 func Activate(ctx context.Context, user, housekeeping client.Client, namespace, name string, now time.Time, validity time.Duration) (*consolev1alpha1.ConsoleCluster, error) {
+	return ActivateWithConnectionCheck(ctx, user, housekeeping, namespace, name, now, validity, nil)
+}
+
+// ActivateWithConnectionCheck also verifies the pending channel through an
+// authoritative store when the console runs as multiple replicas.
+func ActivateWithConnectionCheck(ctx context.Context, user, housekeeping client.Client,
+	namespace, name string, now time.Time, validity time.Duration, connected func(context.Context, string) (bool, error),
+) (*consolev1alpha1.ConsoleCluster, error) {
 	pending := &consolev1alpha1.ConsoleClusterEnrollment{}
 	if err := user.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, pending); err != nil {
 		return nil, err
@@ -306,8 +314,9 @@ func Activate(ctx context.Context, user, housekeeping client.Client, namespace, 
 		return nil, ErrExpired
 	case completion == nil:
 		return nil, ErrNotCompleted
-	case !meta.IsStatusConditionTrue(pending.Status.Conditions, consolev1alpha1.ConditionAgentConnected):
-		return nil, ErrAgentNotConnected
+	}
+	if err := activationConnection(ctx, user, pending, connected); err != nil {
+		return nil, err
 	}
 	entry := &consolev1alpha1.ConsoleCluster{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: pending.Spec.ClusterName},
@@ -361,6 +370,37 @@ func Activate(ctx context.Context, user, housekeeping client.Client, namespace, 
 		return nil, fmt.Errorf("remove the activated enrollment: %w", err)
 	}
 	return entry, nil
+}
+
+func activationConnection(ctx context.Context, user client.Reader, pending *consolev1alpha1.ConsoleClusterEnrollment,
+	connected func(context.Context, string) (bool, error),
+) error {
+	const condition = consolev1alpha1.ConditionAgentConnected
+	if meta.IsStatusConditionTrue(pending.Status.Conditions, condition) {
+		if connected == nil {
+			return nil
+		}
+		live, err := connected(ctx, pending.Spec.ConnectionUID)
+		if err != nil {
+			return fmt.Errorf("check whether the enrolled agent is connected: %w", err)
+		}
+		if live {
+			return nil
+		}
+	}
+	if connected == nil {
+		return ErrAgentNotConnected
+	}
+	// A previous activation can have installed the channel before
+	// removing the enrollment. An agent reconnecting then opens
+	// the active channel, so this retry has no pending lease.
+	active := &consolev1alpha1.ConsoleCluster{}
+	key := client.ObjectKey{Namespace: pending.Namespace, Name: pending.Spec.ClusterName}
+	if err := user.Get(ctx, key, active); err != nil ||
+		active.Spec.ConnectionUID != pending.Spec.ConnectionUID || active.Status.Channel == nil {
+		return ErrAgentNotConnected
+	}
+	return nil
 }
 
 // GrantName is the Role and RoleBinding that let a connection's enrolled

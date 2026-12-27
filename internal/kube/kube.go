@@ -46,6 +46,11 @@ type Principal struct {
 	// Generation changes when the context or its credentials change, which
 	// invalidates anything decided under the previous one.
 	Generation uint64
+	// FederationID and FederationRevision bind a Console account sign-in to
+	// the active revision of an administrator-approved directory entry.
+	FederationID       string `json:"federationID,omitempty"`
+	FederationRevision int64  `json:"federationRevision,omitempty"`
+	NativeDisplayName  string `json:"nativeDisplayName,omitempty"`
 }
 
 // Validate refuses a principal no client can be built for.

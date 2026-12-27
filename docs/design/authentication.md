@@ -99,20 +99,24 @@ A configuration has one of the two: `oidc` or `accounts`, never both.
   checked the first, for the same subject. A refresh that fails, or a token
   the API server starts refusing, ends the session. Nothing falls back to
   another identity.
-- External clusters are reached through agents that impersonate allowlisted
-  accounts, so a configuration with `oidc` and a registry is refused: in this
-  mode the console reaches only the cluster it runs in.
+- Native sign-in can also use a configured remote API server with its own
+  issuer, audience and TLS trust. A connector supplies transport when the
+  API server is private.
+- Delegated sign-in maps an exact issuer and subject to an approved Console
+  account. The console discards the provider tokens and uses the existing
+  account path for the hosting cluster and its agents.
 - Signing out ends the console's session. It does not sign the person out of
   the provider.
 
 ## Sessions
 
-- Server-side, in memory, behind an opaque cookie: HttpOnly, SameSite=Strict,
+- Server-side, behind an opaque cookie: HttpOnly, SameSite=Strict,
   host-only; in hosted mode also `Secure` with the `__Host-` prefix.
 - Idle timeout 30 minutes, absolute limit 8 hours. Background refreshes do not
   count as activity.
-- Logout, expiry, an account change or a rollout ends the session and closes
-  its streams. One replica holds the sessions, so a restart signs everyone out.
+- Logout, expiry or an account change ends the session and closes its
+  streams. A restart also ends in-memory sessions. [Shared sessions](../hosted/replicas.md)
+  survive a restart within the same configuration generation.
 
 ## Requests the console refuses outright
 

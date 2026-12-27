@@ -334,6 +334,29 @@ func TestSigningInAgainEndsTheEarlierSession(t *testing.T) {
 	c.Assert(after.code, qt.Equals, "unauthenticated")
 }
 
+func TestOrganizationPolicyNeedsAnExactAccountAndMethod(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	console := startWith(t, setup{config: `policy:
+  rules:
+    - accounts: [alex]
+      connection: in-cluster
+      methods: [ScopeService/ListNamespaces]
+`})
+	alex := console.call(t, "SessionService/Login", login("alex@example.com", "alex-secret"))
+	sam := console.call(t, "SessionService/Login", login("sam@example.com", "sam-secret"))
+	c.Assert(alex.status, qt.Equals, http.StatusOK)
+	c.Assert(sam.status, qt.Equals, http.StatusOK)
+
+	allowed := console.call(t, "ScopeService/ListNamespaces", "{}", alex.cookies...)
+	c.Assert(allowed.status, qt.Equals, http.StatusOK)
+	c.Assert(allowed.body["namespaces"], qt.Not(qt.HasLen), 0)
+	wrongMethod := console.call(t, "SchemaService/ListSchemas", "{}", alex.cookies...)
+	wrongAccount := console.call(t, "ScopeService/ListNamespaces", "{}", sam.cookies...)
+	c.Assert(wrongMethod.code, qt.Equals, "permission_denied")
+	c.Assert(wrongAccount.code, qt.Equals, "permission_denied")
+}
+
 // After five wrong passwords a login waits, and the right one is turned away
 // with the same answer as any throttled attempt.
 func TestALoginThatTriedTooOftenIsToldToWait(t *testing.T) {

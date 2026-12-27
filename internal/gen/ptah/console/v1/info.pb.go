@@ -85,6 +85,8 @@ const (
 	SignIn_SIGN_IN_ACCOUNTS SignIn = 2
 	// An OpenID Connect provider, at /auth/oidc/login.
 	SignIn_SIGN_IN_OIDC SignIn = 3
+	// An OpenID Connect provider and an approved Console account binding.
+	SignIn_SIGN_IN_OIDC_DELEGATED SignIn = 4
 )
 
 // Enum value maps for SignIn.
@@ -94,12 +96,14 @@ var (
 		1: "SIGN_IN_LAUNCH_LINK",
 		2: "SIGN_IN_ACCOUNTS",
 		3: "SIGN_IN_OIDC",
+		4: "SIGN_IN_OIDC_DELEGATED",
 	}
 	SignIn_value = map[string]int32{
-		"SIGN_IN_UNSPECIFIED": 0,
-		"SIGN_IN_LAUNCH_LINK": 1,
-		"SIGN_IN_ACCOUNTS":    2,
-		"SIGN_IN_OIDC":        3,
+		"SIGN_IN_UNSPECIFIED":    0,
+		"SIGN_IN_LAUNCH_LINK":    1,
+		"SIGN_IN_ACCOUNTS":       2,
+		"SIGN_IN_OIDC":           3,
+		"SIGN_IN_OIDC_DELEGATED": 4,
 	}
 )
 
@@ -192,8 +196,10 @@ type GetInfoResponse struct {
 	// schema plan of another contract is shown without its SQL and is not
 	// approved here.
 	PlanContractVersions []int32 `protobuf:"varint,10,rep,packed,name=plan_contract_versions,json=planContractVersions,proto3" json:"plan_contract_versions,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Sign-in choices the administrator configures.
+	SignInProviders []*SignInProvider `protobuf:"bytes,11,rep,name=sign_in_providers,json=signInProviders,proto3" json:"sign_in_providers,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetInfoResponse) Reset() {
@@ -296,12 +302,81 @@ func (x *GetInfoResponse) GetPlanContractVersions() []int32 {
 	return nil
 }
 
+func (x *GetInfoResponse) GetSignInProviders() []*SignInProvider {
+	if x != nil {
+		return x.SignInProviders
+	}
+	return nil
+}
+
+type SignInProvider struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// A local URL that starts this provider's authorization flow.
+	LoginPath string `protobuf:"bytes,2,opt,name=login_path,json=loginPath,proto3" json:"login_path,omitempty"`
+	// Name of the target when this choice signs in to one Kubernetes API.
+	Target        string `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SignInProvider) Reset() {
+	*x = SignInProvider{}
+	mi := &file_ptah_console_v1_info_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SignInProvider) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SignInProvider) ProtoMessage() {}
+
+func (x *SignInProvider) ProtoReflect() protoreflect.Message {
+	mi := &file_ptah_console_v1_info_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SignInProvider.ProtoReflect.Descriptor instead.
+func (*SignInProvider) Descriptor() ([]byte, []int) {
+	return file_ptah_console_v1_info_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SignInProvider) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SignInProvider) GetLoginPath() string {
+	if x != nil {
+		return x.LoginPath
+	}
+	return ""
+}
+
+func (x *SignInProvider) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
 var File_ptah_console_v1_info_proto protoreflect.FileDescriptor
 
 const file_ptah_console_v1_info_proto_rawDesc = "" +
 	"\n" +
 	"\x1aptah/console/v1/info.proto\x12\x0fptah.console.v1\"\x10\n" +
-	"\x0eGetInfoRequest\"\xa9\x03\n" +
+	"\x0eGetInfoRequest\"\xf6\x03\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12)\n" +
@@ -313,17 +388,24 @@ const file_ptah_console_v1_info_proto_rawDesc = "" +
 	"\asign_in\x18\b \x01(\x0e2\x17.ptah.console.v1.SignInR\x06signIn\x12(\n" +
 	"\x10sign_in_provider\x18\t \x01(\tR\x0esignInProvider\x124\n" +
 	"\x16plan_contract_versions\x18\n" +
-	" \x03(\x05R\x14planContractVersions*=\n" +
+	" \x03(\x05R\x14planContractVersions\x12K\n" +
+	"\x11sign_in_providers\x18\v \x03(\v2\x1f.ptah.console.v1.SignInProviderR\x0fsignInProviders\"[\n" +
+	"\x0eSignInProvider\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"login_path\x18\x02 \x01(\tR\tloginPath\x12\x16\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target*=\n" +
 	"\x04Mode\x12\x14\n" +
 	"\x10MODE_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"MODE_LOCAL\x10\x01\x12\x0f\n" +
-	"\vMODE_HOSTED\x10\x02*b\n" +
+	"\vMODE_HOSTED\x10\x02*~\n" +
 	"\x06SignIn\x12\x17\n" +
 	"\x13SIGN_IN_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13SIGN_IN_LAUNCH_LINK\x10\x01\x12\x14\n" +
 	"\x10SIGN_IN_ACCOUNTS\x10\x02\x12\x10\n" +
-	"\fSIGN_IN_OIDC\x10\x032`\n" +
+	"\fSIGN_IN_OIDC\x10\x03\x12\x1a\n" +
+	"\x16SIGN_IN_OIDC_DELEGATED\x10\x042`\n" +
 	"\vInfoService\x12Q\n" +
 	"\aGetInfo\x12\x1f.ptah.console.v1.GetInfoRequest\x1a .ptah.console.v1.GetInfoResponse\"\x03\x90\x02\x01BHZFgithub.com/stokaro/ptah-console/internal/gen/ptah/console/v1;consolev1b\x06proto3"
 
@@ -340,23 +422,25 @@ func file_ptah_console_v1_info_proto_rawDescGZIP() []byte {
 }
 
 var file_ptah_console_v1_info_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ptah_console_v1_info_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_ptah_console_v1_info_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_ptah_console_v1_info_proto_goTypes = []any{
 	(Mode)(0),               // 0: ptah.console.v1.Mode
 	(SignIn)(0),             // 1: ptah.console.v1.SignIn
 	(*GetInfoRequest)(nil),  // 2: ptah.console.v1.GetInfoRequest
 	(*GetInfoResponse)(nil), // 3: ptah.console.v1.GetInfoResponse
+	(*SignInProvider)(nil),  // 4: ptah.console.v1.SignInProvider
 }
 var file_ptah_console_v1_info_proto_depIdxs = []int32{
 	0, // 0: ptah.console.v1.GetInfoResponse.mode:type_name -> ptah.console.v1.Mode
 	1, // 1: ptah.console.v1.GetInfoResponse.sign_in:type_name -> ptah.console.v1.SignIn
-	2, // 2: ptah.console.v1.InfoService.GetInfo:input_type -> ptah.console.v1.GetInfoRequest
-	3, // 3: ptah.console.v1.InfoService.GetInfo:output_type -> ptah.console.v1.GetInfoResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	4, // 2: ptah.console.v1.GetInfoResponse.sign_in_providers:type_name -> ptah.console.v1.SignInProvider
+	2, // 3: ptah.console.v1.InfoService.GetInfo:input_type -> ptah.console.v1.GetInfoRequest
+	3, // 4: ptah.console.v1.InfoService.GetInfo:output_type -> ptah.console.v1.GetInfoResponse
+	4, // [4:5] is the sub-list for method output_type
+	3, // [3:4] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_ptah_console_v1_info_proto_init() }
@@ -370,7 +454,7 @@ func file_ptah_console_v1_info_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ptah_console_v1_info_proto_rawDesc), len(file_ptah_console_v1_info_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

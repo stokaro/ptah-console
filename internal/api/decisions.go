@@ -37,16 +37,15 @@ type DecisionService struct {
 
 	factory kube.ClientFactory
 	scope   Scope
-	ledger  *decision.Ledger
 	audit   *audit.Logger
 }
 
 // NewDecisionService returns the DecisionService.
-func NewDecisionService(factory kube.ClientFactory, scope Scope, ledger *decision.Ledger, auditLog *audit.Logger) *DecisionService {
+func NewDecisionService(factory kube.ClientFactory, scope Scope, auditLog *audit.Logger) *DecisionService {
 	if auditLog == nil {
 		auditLog = audit.Discard()
 	}
-	return &DecisionService{factory: factory, scope: scope, ledger: ledger, audit: auditLog}
+	return &DecisionService{factory: factory, scope: scope, audit: auditLog}
 }
 
 // ListDecisions lists the approvals and acknowledgments of each namespace.
@@ -396,7 +395,6 @@ func (d *DecisionService) AcknowledgeMigrationRun(ctx context.Context, request *
 	event := audit.Event{
 		Action: "acknowledge-migration-run", Context: principal.Context, AccountID: principal.AccountID,
 		Namespace: request.GetNamespace(), Kind: "PtahMigration", Name: request.GetMigrationName(), UID: request.GetMigrationUid(),
-		Reason: "operation " + request.GetOperationId(),
 	}
 	migration := &operatorv1alpha1.PtahMigration{}
 	if err := c.Get(ctx, types.NamespacedName{Namespace: request.GetNamespace(), Name: request.GetMigrationName()}, migration); err != nil {
@@ -439,11 +437,11 @@ func (d *DecisionService) notSent(ctx context.Context, event audit.Event, held h
 	return &consolev1.DecisionResult{Outcome: held.outcome, Message: held.message}
 }
 
-// submit creates the decision under its ledger name and says how it ended.
+// submit creates the decision under its deterministic name and says how it ended.
 // A create that gets no answer is unknown; sending it again creates nothing
 // new, because the name is the same and the API server says it exists.
 func (d *DecisionService) submit(ctx context.Context, c client.Client, s submission) *consolev1.DecisionResult {
-	entry := d.ledger.Begin(s.principal, s.key, "ptah-console-")
+	entry := decision.Identify(s.principal, s.key, "ptah-console-")
 	s.object.SetName(entry.Name)
 	s.object.SetNamespace(s.key.Namespace)
 	s.event.RequestID = entry.RequestID
@@ -480,7 +478,7 @@ func (d *DecisionService) submit(ctx context.Context, c client.Client, s submiss
 	}
 	s.event.Identity = result.GetDecision().GetDecidedBy()
 	s.event.Outcome = auditOutcome(result.Outcome)
-	s.event.Reason = result.Message
+	s.event.Reason = auditWriteReason(result.Outcome)
 	d.audit.Record(ctx, s.event)
 	return result
 }
@@ -555,6 +553,23 @@ func auditOutcome(outcome consolev1.DecisionOutcome) string {
 	}
 }
 
+// auditWriteReason describes the outcome with console-owned text. The API
+// server can quote submitted fields in its error messages.
+func auditWriteReason(outcome consolev1.DecisionOutcome) string {
+	switch outcome {
+	case consolev1.DecisionOutcome_DECISION_OUTCOME_ADMITTED:
+		return ""
+	case consolev1.DecisionOutcome_DECISION_OUTCOME_CHANGED:
+		return "the object changed before the request was applied"
+	case consolev1.DecisionOutcome_DECISION_OUTCOME_FORBIDDEN:
+		return "Kubernetes authorization denied the request"
+	case consolev1.DecisionOutcome_DECISION_OUTCOME_REFUSED:
+		return "the API server refused the request"
+	default:
+		return "the API server did not confirm the outcome"
+	}
+}
+
 // SetSuspended suspends or resumes exactly the object the person saw, at the
 // version they saw, and changes nothing else.
 func (d *DecisionService) SetSuspended(ctx context.Context, request *consolev1.SetSuspendedRequest) (*consolev1.SetSuspendedResponse, error) {
@@ -617,7 +632,7 @@ func (d *DecisionService) SetSuspended(ctx context.Context, request *consolev1.S
 	default:
 		response.Outcome, response.Message = classify(err)
 	}
-	event.Outcome, event.Reason = auditOutcome(response.Outcome), response.Message
+	event.Outcome, event.Reason = auditOutcome(response.Outcome), auditWriteReason(response.Outcome)
 	d.audit.Record(ctx, event)
 	return response, nil
 }
@@ -706,7 +721,7 @@ func (d *DecisionService) RequestRead(ctx context.Context, request *consolev1.Re
 	default:
 		response.Outcome, response.Message = classify(err)
 	}
-	event.Outcome, event.Reason = auditOutcome(response.Outcome), response.Message
+	event.Outcome, event.Reason = auditOutcome(response.Outcome), auditWriteReason(response.Outcome)
 	d.audit.Record(ctx, event)
 	return response, nil
 }

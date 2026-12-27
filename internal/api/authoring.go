@@ -127,7 +127,7 @@ func (a *AuthoringService) create(ctx context.Context, action string, object *un
 			AccountID: principal.AccountID, Context: principal.Context,
 			Namespace: object.GetNamespace(), Kind: kind,
 			Name: object.GetName(), UID: string(object.GetUID()),
-			AuditID: ids.Last(), Reason: result.Message,
+			AuditID: ids.Last(), Reason: auditWriteReason(result.Outcome),
 		})
 	}
 	return result, nil

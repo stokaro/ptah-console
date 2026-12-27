@@ -351,6 +351,39 @@ func TestEachOIDCRefusal(t *testing.T) {
 	}
 }
 
+func TestAnOIDCBindingNamesAnExactProviderIdentityAndExistingAccount(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	config, err := accounts.ParseConfig(exampleOIDC(t))
+	c.Assert(err, qt.IsNil)
+	config.Accounts = []accounts.Account{{ID: "alex", Login: "alex@example.test"}}
+	config.OIDC.Delegated = true
+	config.OIDC.AccountBindings = []accounts.OIDCAccountBinding{{
+		Issuer: config.OIDC.IssuerURL, Subject: "subject-alex", AccountID: "alex",
+	}}
+	document, err := yaml.Marshal(config)
+	c.Assert(err, qt.IsNil)
+	parsed, err := accounts.ParseConfig(document)
+	c.Assert(err, qt.IsNil)
+	id, found := parsed.OIDC.BoundAccountID(config.OIDC.IssuerURL, "subject-alex")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(id, qt.Equals, "alex")
+	_, found = parsed.OIDC.BoundAccountID(config.OIDC.IssuerURL+"/", "subject-alex")
+	c.Assert(found, qt.IsFalse)
+	_, found = parsed.OIDC.BoundAccountID(config.OIDC.IssuerURL, "Subject-alex")
+	c.Assert(found, qt.IsFalse)
+
+	config.OIDC.AccountBindings = append(config.OIDC.AccountBindings,
+		accounts.OIDCAccountBinding{Issuer: config.OIDC.IssuerURL, Subject: "subject-alex", AccountID: "other"})
+	document, err = yaml.Marshal(config)
+	c.Assert(err, qt.IsNil)
+	_, err = accounts.ParseConfig(document)
+	invalid := new(accounts.InvalidError)
+	c.Assert(err, qt.ErrorAs, &invalid)
+	c.Assert(invalid.Problems, qt.Contains, "oidc.accountBindings[1]: repeats an issuer and subject")
+	c.Assert(invalid.Problems, qt.Contains, "oidc.accountBindings[1].accountID: must name an existing Console account")
+}
+
 // An issuer keeps its path and a final slash: the ID tokens name it exactly
 // so, and a provider such as one serving many tenants from a host has both.
 func TestAnIssuerIsKeptAsWritten(t *testing.T) {

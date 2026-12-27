@@ -141,7 +141,7 @@ func (d *DecisionService) SetSource(ctx context.Context, request *consolev1.SetS
 			Action: "set-source", Outcome: auditOutcome(response.GetOutcome()),
 			AccountID: principal.AccountID, Context: principal.Context,
 			Namespace: request.GetNamespace(), Kind: family.kind, Name: request.GetName(), UID: request.GetUid(),
-			Reference: pinned.Reference, AuditID: auditID, Reason: response.GetMessage(),
+			Reference: pinned.Reference, AuditID: auditID, Reason: auditWriteReason(response.GetOutcome()),
 		})
 	}
 	return response, nil

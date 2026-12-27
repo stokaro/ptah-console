@@ -1,7 +1,7 @@
-# What a release of the console is: the binary for every supported client
-# platform with the web app in it, the multi-architecture image the chart
-# runs, the agent's image for the clusters a hosted console reaches through
-# it, the checksums and an SBOM for each archive. The chart and the
+# What a release of the console is: the console and connector binaries for
+# every supported platform, the multi-architecture image with both binaries,
+# the agent's image for the clusters a hosted console reaches through it,
+# the checksums and an SBOM for each archive. The chart and the
 # provenance attestations are made by .github/workflows/release.yml around
 # this, so one workflow says what a release publishes.
 #
@@ -14,7 +14,7 @@ project_name: ptah-console
 
 before:
   hooks:
-    # The web app goes into every binary through the with_frontend tag.
+    # The console embeds the web app through the with_frontend tag.
     - make web-build
 
 builds:
@@ -41,6 +41,25 @@ builds:
       - -X github.com/stokaro/ptah-console/internal/buildinfo.version=v{{ .Version }}
       - -X github.com/stokaro/ptah-console/internal/buildinfo.commit={{ .FullCommit }}
 
+  - id: ptah-console-connector
+    main: ./cmd/ptah-console-connector
+    binary: ptah-console-connector
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w
+
   # The agent runs only as its image, in a Linux cluster: no archive.
   - id: ptah-console-agent
     main: ./cmd/ptah-console-agent
@@ -63,7 +82,7 @@ builds:
 
 archives:
   - id: ptah-console
-    ids: [ptah-console]
+    ids: [ptah-console, ptah-console-connector]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -84,7 +103,7 @@ sboms:
 # serve the same digest. The workflow signs in to both before this runs.
 dockers_v2:
   - id: ptah-console
-    ids: [ptah-console]
+    ids: [ptah-console, ptah-console-connector]
     images:
       - "{{ .Env.IMAGE }}"
       - "{{ .Env.MIRROR_IMAGE }}"

@@ -1,10 +1,11 @@
 # Releases
 
-A release of the console publishes:
+A release of the console publishes the following artifacts.
 
 - `ptah-console` for Linux, macOS and Windows on amd64 and arm64, with the
   web app in it, as `ptah-console_<version>_<os>_<arch>.tar.gz` (`.zip` on
-  Windows), with an SPDX SBOM beside each archive;
+  Windows), with an SPDX SBOM beside each archive. The archive and image
+  also include the separate `ptah-console-connector` binary for private APIs.
 - `SHA256SUMS` for the archives;
 - the image `ghcr.io/stokaro/ptah-console:<version>` for `linux/amd64` and
   `linux/arm64`, on distroless as a non-root user, with its own SBOM, and the
@@ -30,7 +31,7 @@ not itself a release.
 ## Verify before you install
 
 ```sh
-version=0.4.1
+version=0.5.0
 repository=stokaro/ptah-console
 workflow="$repository/.github/workflows/release.yml"
 

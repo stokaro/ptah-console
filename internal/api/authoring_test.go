@@ -253,6 +253,8 @@ func TestAuthoringPassesTheAPIServersAnswerOn(t *testing.T) {
 			outcome: consolev1.DecisionOutcome_DECISION_OUTCOME_FORBIDDEN, says: `cannot create resource "ptahschemas"`},
 		{name: "the CRD", refuse: apierrors.NewInvalid(schema.GroupKind{Group: "operator.ptah.run", Kind: "PtahSchema"}, "storefront", nil),
 			outcome: consolev1.DecisionOutcome_DECISION_OUTCOME_REFUSED, says: `PtahSchema.operator.ptah.run "storefront" is invalid`},
+		{name: "admission echoes submitted SQL", refuse: apierrors.NewForbidden(resource, "storefront", errSays(`webhook refused SELECT private_marker`)),
+			outcome: consolev1.DecisionOutcome_DECISION_OUTCOME_REFUSED, says: `SELECT private_marker`},
 		{name: "an existing name", refuse: apierrors.NewAlreadyExists(resource, "storefront"),
 			outcome: consolev1.DecisionOutcome_DECISION_OUTCOME_REFUSED,
 			says:    "PtahSchema storefront already exists in namespace " + namespace + ". Nothing was created."},
@@ -269,6 +271,9 @@ func TestAuthoringPassesTheAPIServersAnswerOn(t *testing.T) {
 			c.Assert(answer.GetResult().GetOutcome(), qt.Equals, test.outcome)
 			c.Assert(answer.GetResult().GetMessage(), qt.Contains, test.says)
 			c.Assert(answer.GetResult().GetYaml(), qt.Equals, "")
+			lines := auditLines(t, service.audit)
+			c.Assert(lines, qt.HasLen, 1)
+			c.Assert(lines[0]["reason"], qt.Not(qt.Contains), test.says)
 		})
 	}
 }

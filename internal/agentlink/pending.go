@@ -22,6 +22,13 @@ import (
 	"github.com/stokaro/ptah-console/internal/wire"
 )
 
+type pendingChannel struct {
+	end   context.CancelFunc
+	owner owner
+}
+
+func pendingLease(connectionUID string) string { return "pending:" + connectionUID }
+
 // pendingEnrollment is the completed enrollment, still within its
 // activation window, whose credential the agent presented.
 func (h *Hub) pendingEnrollment(ctx context.Context, presented string, now time.Time) (*consolev1alpha1.ConsoleClusterEnrollment, bool, error) {
@@ -61,26 +68,24 @@ func (h *Hub) servePending(ctx context.Context, stream agentv1connect.AgentServi
 			first.GetBinding().GetConnectionUid(), first.GetBinding().GetConnectionGeneration(), binding.GetConnectionUid())
 	}
 	key := client.ObjectKeyFromObject(pending)
-	if err := h.agentConnected(ctx, key, metav1.ConditionTrue); err != nil {
-		return connect.NewError(connect.CodeUnavailable, "the console could not record the agent").WithCause(err)
-	}
+	uid := binding.GetConnectionUid()
 	ctx, end := context.WithDeadline(ctx, pending.Status.Completion.CompletedAt.Add(enrollment.ActivationWindow))
 	defer end()
-	h.mu.Lock()
-	if older, ok := h.pending[binding.GetConnectionUid()]; ok {
-		older()
+	open := &pendingChannel{end: end}
+	if h.peers != nil {
+		var err error
+		open.owner, err = h.peers.claim(ctx, pendingLease(uid), binding.GetConnectionGeneration())
+		if err != nil {
+			return connect.NewError(connect.CodeUnavailable, "the console could not claim the pending channel").WithCause(err)
+		}
+		defer h.peers.release(pendingLease(uid), open.owner)
+		go h.peers.maintain(ctx, pendingLease(uid), open.owner, end)
 	}
-	h.pending[binding.GetConnectionUid()] = end
-	h.mu.Unlock()
-	h.logger.Info("the agent of a pending enrollment connected", "connection", binding.GetConnectionUid(), "cluster", pending.Spec.ClusterName)
-	defer func() {
-		h.mu.Lock()
-		delete(h.pending, binding.GetConnectionUid())
-		h.mu.Unlock()
-		recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_ = h.agentConnected(recording, key, metav1.ConditionFalse)
-	}()
+	if err := h.installPending(ctx, key, uid, open); err != nil {
+		return connect.NewError(connect.CodeUnavailable, "the console could not record the agent").WithCause(err)
+	}
+	h.logger.Info("the agent of a pending enrollment connected", "connection", uid, "cluster", pending.Spec.ClusterName)
+	defer h.closePending(key, uid, open)
 
 	received := make(chan error, 1)
 	go func() {
@@ -102,16 +107,62 @@ func (h *Hub) servePending(ctx context.Context, stream agentv1connect.AgentServi
 	}
 }
 
+func (h *Hub) installPending(ctx context.Context, key client.ObjectKey, uid string, open *pendingChannel) error {
+	if h.peers != nil {
+		held, release, err := h.peers.hold(ctx, pendingLease(uid), open.owner.epoch)
+		if err != nil {
+			return err
+		}
+		defer release()
+		ctx = held
+	}
+	if err := h.agentConnected(ctx, key, uid, metav1.ConditionTrue); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if older := h.pending[uid]; older != nil {
+		older.end()
+	}
+	h.pending[uid] = open
+	return nil
+}
+
+func (h *Hub) closePending(key client.ObjectKey, uid string, open *pendingChannel) {
+	h.mu.Lock()
+	if h.pending[uid] != open {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.pending, uid)
+	h.mu.Unlock()
+
+	recording, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if h.peers != nil {
+		held, release, err := h.peers.hold(recording, pendingLease(uid), open.owner.epoch)
+		if err != nil {
+			return
+		}
+		defer release()
+		recording = held
+	}
+	_ = h.agentConnected(recording, key, uid, metav1.ConditionFalse)
+}
+
 // agentConnected records whether a pending enrollment's agent is connected.
 // An enrollment already gone, as one just activated, is left alone.
-func (h *Hub) agentConnected(ctx context.Context, key client.ObjectKey, status metav1.ConditionStatus) error {
+func (h *Hub) agentConnected(ctx context.Context, key client.ObjectKey, uid string, status metav1.ConditionStatus) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		pending := &consolev1alpha1.ConsoleClusterEnrollment{}
 		if err := h.housekeeping.Get(ctx, key, pending); err != nil {
-			if apierrors.IsNotFound(err) {
+			if apierrors.IsNotFound(err) && status == metav1.ConditionFalse {
 				return nil
 			}
 			return err
+		}
+		if pending.Spec.ConnectionUID != uid {
+			return errNotAccepted
 		}
 		reason, message := "ChannelOpen", "the agent's channel is open; nothing is sent until the connection is activated"
 		if status == metav1.ConditionFalse {
@@ -125,12 +176,30 @@ func (h *Hub) agentConnected(ctx context.Context, key client.ObjectKey, status m
 	})
 }
 
+// PendingConnected checks the live enrollment owner's lease. The registry's
+// last observed condition can outlive a restarted replica.
+func (h *Hub) PendingConnected(ctx context.Context, connectionUID string) (bool, error) {
+	if h.peers == nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.pending[connectionUID] != nil, nil
+	}
+	_, err := h.peers.lookup(ctx, pendingLease(connectionUID))
+	if errors.Is(err, ErrNotConnected) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // EndPending ends the channel of a pending enrollment, as its activation
 // does, so the agent opens it again as the connection's.
 func (h *Hub) EndPending(connectionUID string) {
+	if h.peers != nil {
+		h.peers.end(pendingLease(connectionUID))
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if end, ok := h.pending[connectionUID]; ok {
-		end()
+	if current := h.pending[connectionUID]; current != nil {
+		current.end()
 	}
 }

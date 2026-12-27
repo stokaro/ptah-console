@@ -11,6 +11,7 @@ package accounts
 import (
 	"bytes"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"sigs.k8s.io/yaml"
@@ -65,16 +67,63 @@ type Config struct {
 	// Registry is where the console's registry of connections is, when one is
 	// installed. Absent, the console reaches only the cluster it runs in.
 	Registry *Registry `json:"registry,omitempty"`
-	// OIDC signs people in with an OpenID Connect provider instead of
-	// Console accounts. A configuration has one or the other.
+	// OIDC replaces password sign-in. In delegated mode it authenticates
+	// the people who use the listed Console accounts.
 	OIDC *OIDC `json:"oidc,omitempty"`
+	// NativeTargets are API servers configured for per-target sign-in.
+	NativeTargets []NativeTarget `json:"nativeTargets,omitempty"`
+	// Policy optionally restricts which Console accounts may use a
+	// connection and operation. Kubernetes RBAC still applies.
+	Policy *Policy `json:"policy,omitempty"`
+	// SCIM permits a provisioner to manage approved bindings for one issuer.
+	SCIM *SCIM `json:"scim,omitempty"`
 }
 
-// OIDC is the provider a hosted console signs people in with. The console
-// passes the person's ID token to the API server, which has to trust the
-// same issuer with ClientID as an audience; RBAC then decides as for any
-// other user.
+// Policy defaults to denying operations that match no rule.
+type Policy struct {
+	Rules []AccessRule `json:"rules"`
+}
+
+// AccessRule allows exact RPC methods on one connection for listed accounts.
+type AccessRule struct {
+	Accounts   []string `json:"accounts"`
+	Connection string   `json:"connection"`
+	Methods    []string `json:"methods"`
+}
+
+// SCIM names an issuer and the provisioner's bearer credential verifier.
+type SCIM struct {
+	Issuer           string `json:"issuer"`
+	CredentialSHA256 string `json:"credentialSHA256"`
+}
+
+// NativeTarget names an immutable API destination and the OIDC client whose
+// ID tokens it accepts.
+type NativeTarget struct {
+	ID          string       `json:"id"`
+	DisplayName string       `json:"displayName"`
+	APIServer   string       `json:"apiServer"`
+	ServerName  string       `json:"serverName"`
+	CABundle    string       `json:"caBundle"`
+	Provider    OIDCProvider `json:"provider"`
+	Connector   *Connector   `json:"connector,omitempty"`
+}
+
+// Connector approves the outbound transport for one target.
+type Connector struct {
+	CredentialSHA256 string    `json:"credentialSHA256"`
+	ExpiresAt        time.Time `json:"expiresAt"`
+}
+
+// OIDC is the provider a hosted console signs people in with.
 type OIDC struct {
+	// Delegated uses an approved Console account after verifying the ID
+	// token. By default the hosting API server receives the ID token.
+	Delegated bool `json:"delegated,omitempty"`
+	// AccountBindings are the administrator-approved provider identities.
+	AccountBindings []OIDCAccountBinding `json:"accountBindings,omitempty"`
+	// Providers extends delegated sign-in with additional approved issuers.
+	Providers []OIDCProvider `json:"providers,omitempty"`
 	// IssuerURL is the provider's issuer, exactly as its ID tokens name it.
 	IssuerURL string `json:"issuerURL"`
 	// ClientID is the console's client at the provider, and the audience its
@@ -88,6 +137,49 @@ type OIDC struct {
 	// ExtraScopes are asked for beside openid, such as the scope a provider
 	// puts groups under, or offline_access for a refresh token.
 	ExtraScopes []string `json:"extraScopes,omitempty"`
+}
+
+// OIDCProvider is an additional provider in delegated mode.
+type OIDCProvider struct {
+	ID               string   `json:"id"`
+	IssuerURL        string   `json:"issuerURL"`
+	ClientID         string   `json:"clientID"`
+	DisplayName      string   `json:"displayName,omitempty"`
+	IssuerCA         string   `json:"issuerCA,omitempty"`
+	ExtraScopes      []string `json:"extraScopes,omitempty"`
+	ClientSecretFile string   `json:"clientSecretFile,omitempty"`
+}
+
+// ClientConfig returns the OpenID Connect client parameters of a provider.
+func (p OIDCProvider) ClientConfig() *OIDC {
+	return &OIDC{IssuerURL: p.IssuerURL, ClientID: p.ClientID, DisplayName: p.DisplayName, IssuerCA: p.IssuerCA, ExtraScopes: p.ExtraScopes}
+}
+
+// OIDCAccountBinding associates an exact provider identity with one
+// preexisting account ID, which supplies the Kubernetes username.
+type OIDCAccountBinding struct {
+	Issuer    string `json:"issuer"`
+	Subject   string `json:"subject"`
+	AccountID string `json:"accountID"`
+	// ExternalID is set on bindings managed by the issuer's SCIM client.
+	ExternalID string `json:"externalID,omitempty"`
+}
+
+// BoundAccountID looks up a verified issuer and subject. A missing binding
+// grants no identity.
+func (o *OIDC) BoundAccountID(issuer, subject string) (string, bool) {
+	binding, found := o.Binding(issuer, subject)
+	return binding.AccountID, found
+}
+
+// Binding returns the administrator's mapping for an exact issuer and subject.
+func (o *OIDC) Binding(issuer, subject string) (OIDCAccountBinding, bool) {
+	for _, binding := range o.AccountBindings {
+		if binding.Issuer == issuer && binding.Subject == subject {
+			return binding, true
+		}
+	}
+	return OIDCAccountBinding{}, false
 }
 
 // Registry names the registry and the entry of the cluster the console runs
@@ -235,31 +327,16 @@ func (c *Config) problems() []string {
 	if problem := publicURLProblem(c.PublicURL); problem != "" {
 		add("publicURL", "%s", problem)
 	}
-	if len(c.Namespaces) == 0 {
-		add("namespaces", "names no namespace; the console shows only the namespaces listed here")
-	}
-	if len(c.Namespaces) > maxNamespaces {
-		add("namespaces", "lists more than %d namespaces, the most the console reads", maxNamespaces)
-	}
-	seenNamespaces := make(map[string]int)
-	for i, namespace := range c.Namespaces {
-		field := fmt.Sprintf("namespaces[%d]", i)
-		if !label.MatchString(namespace) {
-			add(field, labelRule)
-		}
-		if first, seen := seenNamespaces[namespace]; seen {
-			add(field, "repeats namespaces[%d]", first)
-			continue
-		}
-		seenNamespaces[namespace] = i
-	}
+	problems = append(problems, namespaceProblems(c.Namespaces)...)
 	switch {
-	case c.OIDC != nil && len(c.Accounts) > 0:
+	case c.OIDC != nil && !c.OIDC.Delegated && len(c.Accounts) > 0:
 		add("accounts", "a configuration with oidc signs people in through the provider and lists no account")
+	case c.OIDC != nil && c.OIDC.Delegated && len(c.Accounts) == 0:
+		add("accounts", "delegated oidc needs existing Console accounts")
 	case c.OIDC == nil && len(c.Accounts) == 0:
 		add("accounts", "lists no account, and there is no oidc to sign people in with")
 	}
-	if c.OIDC != nil && c.Registry != nil {
+	if c.OIDC != nil && !c.OIDC.Delegated && c.Registry != nil {
 		add("registry", "external clusters are reached through agents that act as Console accounts, so a configuration with oidc has no registry")
 	}
 	problems = append(problems, proxyProblems(c.TrustedProxies)...)
@@ -268,8 +345,229 @@ func (c *Config) problems() []string {
 	}
 	if c.OIDC != nil {
 		problems = append(problems, c.OIDC.problems()...)
+		problems = append(problems, c.OIDC.providerProblems()...)
+		problems = append(problems, c.OIDC.bindingProblems(c.Accounts)...)
 	}
+	problems = append(problems, c.nativeTargetProblems()...)
+	problems = append(problems, c.policyProblems()...)
+	problems = append(problems, c.scimProblems()...)
 	return append(problems, accountProblems(c.Accounts)...)
+}
+
+func namespaceProblems(namespaces []string) []string {
+	var problems []string
+	if len(namespaces) == 0 {
+		problems = append(problems, "namespaces: names no namespace; the console shows only the namespaces listed here")
+	}
+	if len(namespaces) > maxNamespaces {
+		problems = append(problems, fmt.Sprintf("namespaces: lists more than %d namespaces, the most the console reads", maxNamespaces))
+	}
+	seen := make(map[string]int)
+	for i, namespace := range namespaces {
+		field := fmt.Sprintf("namespaces[%d]", i)
+		if !label.MatchString(namespace) {
+			problems = append(problems, field+": "+labelRule)
+		}
+		if first, duplicate := seen[namespace]; duplicate {
+			problems = append(problems, fmt.Sprintf("%s: repeats namespaces[%d]", field, first))
+			continue
+		}
+		seen[namespace] = i
+	}
+	return problems
+}
+
+func (c *Config) scimProblems() []string {
+	if c.OIDC == nil || !c.OIDC.Delegated {
+		if c.SCIM != nil {
+			return []string{"scim: requires delegated oidc"}
+		}
+		return nil
+	}
+	var problems []string
+	if c.SCIM != nil {
+		decoded, err := hex.DecodeString(c.SCIM.CredentialSHA256)
+		if err != nil || len(decoded) != 32 {
+			problems = append(problems, "scim.credentialSHA256: must be a SHA-256 verifier in hex")
+		}
+		configured := c.SCIM.Issuer == c.OIDC.IssuerURL
+		for _, provider := range c.OIDC.Providers {
+			configured = configured || c.SCIM.Issuer == provider.IssuerURL
+		}
+		if !configured {
+			problems = append(problems, "scim.issuer: needs a configured OIDC issuer")
+		}
+	}
+	ids := make(map[string]bool)
+	for i, binding := range c.OIDC.AccountBindings {
+		if binding.ExternalID == "" {
+			continue
+		}
+		field := fmt.Sprintf("oidc.accountBindings[%d].externalID", i)
+		if c.SCIM == nil || binding.Issuer != c.SCIM.Issuer {
+			problems = append(problems, field+": needs the SCIM-managed issuer")
+		}
+		if len(binding.ExternalID) > 255 || strings.IndexFunc(binding.ExternalID, unicode.IsControl) >= 0 {
+			problems = append(problems, field+": must be printable and no longer than 255 bytes")
+		}
+		if ids[binding.ExternalID] {
+			problems = append(problems, field+": repeats a SCIM external ID")
+		}
+		ids[binding.ExternalID] = true
+	}
+	return problems
+}
+
+func (c *Config) policyProblems() []string {
+	if c.Policy == nil {
+		return nil
+	}
+	if c.OIDC != nil && !c.OIDC.Delegated {
+		return []string{"policy: requires Console accounts"}
+	}
+	if len(c.Policy.Rules) > 1024 {
+		return []string{"policy.rules: lists more than 1024 rules"}
+	}
+	var problems []string
+	ids := make(map[string]bool, len(c.Accounts))
+	for _, account := range c.Accounts {
+		ids[account.ID] = true
+	}
+	for i, rule := range c.Policy.Rules {
+		field := fmt.Sprintf("policy.rules[%d]", i)
+		if rule.Connection != "in-cluster" && !uuid.MatchString(rule.Connection) {
+			problems = append(problems, field+".connection: needs in-cluster or an exact connection UID")
+		}
+		if len(rule.Accounts) == 0 || len(rule.Methods) == 0 {
+			problems = append(problems, field+": needs at least one account and method")
+		}
+		for _, id := range rule.Accounts {
+			if !ids[id] {
+				problems = append(problems, field+".accounts: contains an unknown account ID")
+			}
+		}
+	}
+	return problems
+}
+
+func (c *Config) nativeTargetProblems() []string {
+	if len(c.NativeTargets) == 0 {
+		return nil
+	}
+	if c.OIDC == nil || c.OIDC.Delegated {
+		return []string{"nativeTargets: requires native oidc sign-in"}
+	}
+	if len(c.NativeTargets) > 16 {
+		return []string{"nativeTargets: lists more than 16 targets"}
+	}
+	ids := make(map[string]bool)
+	audiences := map[string]bool{c.OIDC.ClientID: true}
+	var problems []string
+	for i, target := range c.NativeTargets {
+		field := fmt.Sprintf("nativeTargets[%d]", i)
+		if !label.MatchString(target.ID) || ids[target.ID] {
+			problems = append(problems, field+".id: needs a unique DNS label")
+		}
+		ids[target.ID] = true
+		if target.DisplayName == "" || displayNameProblem(target.DisplayName) != "" {
+			problems = append(problems, field+".displayName: needs a printable target name")
+		}
+		if problem := publicURLProblem(target.APIServer); problem != "" {
+			problems = append(problems, field+".apiServer: "+problem)
+		}
+		if len(target.ServerName) > 253 || !subdomain.MatchString(target.ServerName) {
+			problems = append(problems, field+".serverName: needs the API server's DNS name")
+		}
+		if !holdsCertificate(target.CABundle) {
+			problems = append(problems, field+".caBundle: holds no PEM certificate")
+		}
+		if audiences[target.Provider.ClientID] {
+			problems = append(problems, field+".provider.clientID: must be distinct from other targets' audiences")
+		}
+		audiences[target.Provider.ClientID] = true
+		for _, problem := range target.Provider.ClientConfig().problems() {
+			problems = append(problems, field+".provider"+strings.TrimPrefix(problem, "oidc"))
+		}
+		problems = append(problems, target.Connector.problems(field+".connector")...)
+	}
+	return problems
+}
+
+func (c *Connector) problems(field string) []string {
+	if c == nil {
+		return nil
+	}
+	var problems []string
+	decoded, err := hex.DecodeString(c.CredentialSHA256)
+	if err != nil || len(decoded) != 32 {
+		problems = append(problems, field+".credentialSHA256: must be a SHA-256 verifier in hex")
+	}
+	if c.ExpiresAt.IsZero() {
+		problems = append(problems, field+".expiresAt: needs a credential expiry")
+	}
+	return problems
+}
+
+func (o *OIDC) providerProblems() []string {
+	if !o.Delegated && len(o.Providers) > 0 {
+		return []string{"oidc.providers: requires delegated oidc"}
+	}
+	if len(o.Providers) > 15 {
+		return []string{"oidc.providers: lists more than 15 additional providers"}
+	}
+	ids := map[string]bool{"default": true}
+	issuers := map[string]bool{o.IssuerURL: true}
+	var problems []string
+	for i, provider := range o.Providers {
+		field := fmt.Sprintf("oidc.providers[%d]", i)
+		if !label.MatchString(provider.ID) || ids[provider.ID] {
+			problems = append(problems, field+".id: needs a unique DNS label other than default")
+		}
+		if issuers[provider.IssuerURL] {
+			problems = append(problems, field+".issuerURL: repeats a configured issuer")
+		}
+		ids[provider.ID] = true
+		issuers[provider.IssuerURL] = true
+		for _, problem := range provider.ClientConfig().problems() {
+			problems = append(problems, field+strings.TrimPrefix(problem, "oidc"))
+		}
+	}
+	return problems
+}
+
+func (o *OIDC) bindingProblems(accounts []Account) []string {
+	if !o.Delegated && len(o.AccountBindings) > 0 {
+		return []string{"oidc.accountBindings: requires delegated oidc"}
+	}
+	ids := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		ids[account.ID] = true
+	}
+	issuers := map[string]bool{o.IssuerURL: true}
+	for _, provider := range o.Providers {
+		issuers[provider.IssuerURL] = true
+	}
+	var problems []string
+	seen := make(map[[2]string]bool, len(o.AccountBindings))
+	for i, binding := range o.AccountBindings {
+		field := fmt.Sprintf("oidc.accountBindings[%d]", i)
+		if !issuers[binding.Issuer] {
+			problems = append(problems, field+".issuer: must match a configured provider's issuer exactly")
+		}
+		if binding.Subject == "" || len(binding.Subject) > 255 ||
+			strings.IndexFunc(binding.Subject, func(r rune) bool { return r < ' ' || r > '~' }) >= 0 {
+			problems = append(problems, field+".subject: must be 1 to 255 printable ASCII characters")
+		}
+		key := [2]string{binding.Issuer, binding.Subject}
+		if seen[key] {
+			problems = append(problems, field+": repeats an issuer and subject")
+		}
+		seen[key] = true
+		if !ids[binding.AccountID] {
+			problems = append(problems, field+".accountID: must name an existing Console account")
+		}
+	}
+	return problems
 }
 
 const (

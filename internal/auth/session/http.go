@@ -89,7 +89,7 @@ func FromContext(ctx context.Context) (*Session, bool) {
 // are the ones a browser makes before it has a session. It puts the session in
 // the call's context, ends the call when the session ends, and refuses a call
 // over the session's concurrency limit.
-func Interceptor(store *Store, cookies Cookies, public ...string) connect.ServerInterceptor {
+func Interceptor(store Repository, cookies Cookies, public ...string) connect.ServerInterceptor {
 	open := make(map[string]bool, len(public))
 	for _, procedure := range public {
 		open[procedure] = true

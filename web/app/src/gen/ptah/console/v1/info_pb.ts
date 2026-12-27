@@ -10,7 +10,7 @@ import type { Message, UnknownEnum } from "@bufbuild/protobuf";
  * Describes the file ptah/console/v1/info.proto.
  */
 export const file_ptah_console_v1_info: GenFile = /*@__PURE__*/
-  fileDesc("ChpwdGFoL2NvbnNvbGUvdjEvaW5mby5wcm90bxIPcHRhaC5jb25zb2xlLnYxIhAKDkdldEluZm9SZXF1ZXN0IqICCg9HZXRJbmZvUmVzcG9uc2USDwoHdmVyc2lvbhgBIAEoCRIOCgZjb21taXQYAiABKAkSIwoEbW9kZRgDIAEoDjIVLnB0YWguY29uc29sZS52MS5Nb2RlEhEKCXJlYWRfb25seRgEIAEoCBIYChBvcGVyYXRvcl92ZXJzaW9uGAUgASgJEh0KFXBsYW5fY29udHJhY3RfdmVyc2lvbhgGIAEoBRIZChFrdWJlcm5ldGVzX21pbm9ycxgHIAMoCRIoCgdzaWduX2luGAggASgOMhcucHRhaC5jb25zb2xlLnYxLlNpZ25JbhIYChBzaWduX2luX3Byb3ZpZGVyGAkgASgJEh4KFnBsYW5fY29udHJhY3RfdmVyc2lvbnMYCiADKAUqPQoETW9kZRIUChBNT0RFX1VOU1BFQ0lGSUVEEAASDgoKTU9ERV9MT0NBTBABEg8KC01PREVfSE9TVEVEEAIqYgoGU2lnbkluEhcKE1NJR05fSU5fVU5TUEVDSUZJRUQQABIXChNTSUdOX0lOX0xBVU5DSF9MSU5LEAESFAoQU0lHTl9JTl9BQ0NPVU5UUxACEhAKDFNJR05fSU5fT0lEQxADMmAKC0luZm9TZXJ2aWNlElEKB0dldEluZm8SHy5wdGFoLmNvbnNvbGUudjEuR2V0SW5mb1JlcXVlc3QaIC5wdGFoLmNvbnNvbGUudjEuR2V0SW5mb1Jlc3BvbnNlIgOQAgFCSFpGZ2l0aHViLmNvbS9zdG9rYXJvL3B0YWgtY29uc29sZS9pbnRlcm5hbC9nZW4vcHRhaC9jb25zb2xlL3YxO2NvbnNvbGV2MWIGcHJvdG8z");
+  fileDesc("ChpwdGFoL2NvbnNvbGUvdjEvaW5mby5wcm90bxIPcHRhaC5jb25zb2xlLnYxIhAKDkdldEluZm9SZXF1ZXN0It4CCg9HZXRJbmZvUmVzcG9uc2USDwoHdmVyc2lvbhgBIAEoCRIOCgZjb21taXQYAiABKAkSIwoEbW9kZRgDIAEoDjIVLnB0YWguY29uc29sZS52MS5Nb2RlEhEKCXJlYWRfb25seRgEIAEoCBIYChBvcGVyYXRvcl92ZXJzaW9uGAUgASgJEh0KFXBsYW5fY29udHJhY3RfdmVyc2lvbhgGIAEoBRIZChFrdWJlcm5ldGVzX21pbm9ycxgHIAMoCRIoCgdzaWduX2luGAggASgOMhcucHRhaC5jb25zb2xlLnYxLlNpZ25JbhIYChBzaWduX2luX3Byb3ZpZGVyGAkgASgJEh4KFnBsYW5fY29udHJhY3RfdmVyc2lvbnMYCiADKAUSOgoRc2lnbl9pbl9wcm92aWRlcnMYCyADKAsyHy5wdGFoLmNvbnNvbGUudjEuU2lnbkluUHJvdmlkZXIiQgoOU2lnbkluUHJvdmlkZXISDAoEbmFtZRgBIAEoCRISCgpsb2dpbl9wYXRoGAIgASgJEg4KBnRhcmdldBgDIAEoCSo9CgRNb2RlEhQKEE1PREVfVU5TUEVDSUZJRUQQABIOCgpNT0RFX0xPQ0FMEAESDwoLTU9ERV9IT1NURUQQAip+CgZTaWduSW4SFwoTU0lHTl9JTl9VTlNQRUNJRklFRBAAEhcKE1NJR05fSU5fTEFVTkNIX0xJTksQARIUChBTSUdOX0lOX0FDQ09VTlRTEAISEAoMU0lHTl9JTl9PSURDEAMSGgoWU0lHTl9JTl9PSURDX0RFTEVHQVRFRBAEMmAKC0luZm9TZXJ2aWNlElEKB0dldEluZm8SHy5wdGFoLmNvbnNvbGUudjEuR2V0SW5mb1JlcXVlc3QaIC5wdGFoLmNvbnNvbGUudjEuR2V0SW5mb1Jlc3BvbnNlIgOQAgFCSFpGZ2l0aHViLmNvbS9zdG9rYXJvL3B0YWgtY29uc29sZS9pbnRlcm5hbC9nZW4vcHRhaC9jb25zb2xlL3YxO2NvbnNvbGV2MWIGcHJvdG8z");
 
 /**
  * @generated from message ptah.console.v1.GetInfoRequest
@@ -99,6 +99,13 @@ export type GetInfoResponse = Message<"ptah.console.v1.GetInfoResponse"> & {
    * @generated from field: repeated int32 plan_contract_versions = 10;
    */
   planContractVersions: number[];
+
+  /**
+   * Sign-in choices the administrator configures.
+   *
+   * @generated from field: repeated ptah.console.v1.SignInProvider sign_in_providers = 11;
+   */
+  signInProviders: SignInProvider[];
 };
 
 /**
@@ -107,6 +114,37 @@ export type GetInfoResponse = Message<"ptah.console.v1.GetInfoResponse"> & {
  */
 export const GetInfoResponseSchema: GenMessage<GetInfoResponse> = /*@__PURE__*/
   messageDesc(file_ptah_console_v1_info, 1);
+
+/**
+ * @generated from message ptah.console.v1.SignInProvider
+ */
+export type SignInProvider = Message<"ptah.console.v1.SignInProvider"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * A local URL that starts this provider's authorization flow.
+   *
+   * @generated from field: string login_path = 2;
+   */
+  loginPath: string;
+
+  /**
+   * Name of the target when this choice signs in to one Kubernetes API.
+   *
+   * @generated from field: string target = 3;
+   */
+  target: string;
+};
+
+/**
+ * Describes the message ptah.console.v1.SignInProvider.
+ * Use `create(SignInProviderSchema)` to create a new message.
+ */
+export const SignInProviderSchema: GenMessage<SignInProvider> = /*@__PURE__*/
+  messageDesc(file_ptah_console_v1_info, 2);
 
 /**
  * Mode is how the console reaches Kubernetes and whom it acts for.
@@ -179,6 +217,13 @@ export const SignIn = {
    * @generated from enum value: SIGN_IN_OIDC = 3;
    */
   OIDC: 3,
+
+  /**
+   * An OpenID Connect provider and an approved Console account binding.
+   *
+   * @generated from enum value: SIGN_IN_OIDC_DELEGATED = 4;
+   */
+  OIDC_DELEGATED: 4,
 } as const;
 
 /**

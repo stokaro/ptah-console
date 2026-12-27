@@ -83,7 +83,7 @@ operator released as `ptah-operator`.
 ## 4. Install
 
 ```sh
-helm install console oci://ghcr.io/stokaro/charts/ptah-console --version 0.4.1 \
+helm install console oci://ghcr.io/stokaro/charts/ptah-console --version 0.5.0 \
   --namespace ptah-console --values values.yaml
 kubectl -n ptah-console rollout status deployment/console-ptah-console
 ```
@@ -104,7 +104,7 @@ kubectl -n ptah-console create secret docker-registry ghcr-pull \
 
 The chart refuses values it cannot install safely: no accounts, a wildcard or
 unknown role, a `system:` name, an administrator ClusterRole as the approver
-role, more than one replica, a public URL that is not the `https` root of a
+role, multiple replicas without shared state, a public URL that is not the `https` root of a
 host, or anything but one way of serving HTTPS. Expose the Service with the
 chart's Ingress or HTTPRoute, or your own.
 
@@ -141,3 +141,5 @@ in every namespace, so do it only when no console uses them:
 ```sh
 kubectl delete crd consoleclusters.console.ptah.run consoleclusterpreferences.console.ptah.run
 ```
+
+See [multiple replicas](../hosted/replicas.md), [federation](../hosted/federation.md) and [action audit](../hosted/audit.md) for optional hosted profiles.

@@ -39,6 +39,16 @@ message GetInfoResponse {
   // schema plan of another contract is shown without its SQL and is not
   // approved here.
   repeated int32 plan_contract_versions = 10;
+  // Sign-in choices the administrator configures.
+  repeated SignInProvider sign_in_providers = 11;
+}
+
+message SignInProvider {
+  string name = 1;
+  // A local URL that starts this provider's authorization flow.
+  string login_path = 2;
+  // Name of the target when this choice signs in to one Kubernetes API.
+  string target = 3;
 }
 
 // Mode is how the console reaches Kubernetes and whom it acts for.
@@ -60,4 +70,6 @@ enum SignIn {
   SIGN_IN_ACCOUNTS = 2;
   // An OpenID Connect provider, at /auth/oidc/login.
   SIGN_IN_OIDC = 3;
+  // An OpenID Connect provider and an approved Console account binding.
+  SIGN_IN_OIDC_DELEGATED = 4;
 }

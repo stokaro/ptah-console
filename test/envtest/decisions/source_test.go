@@ -23,7 +23,6 @@ import (
 	"github.com/stokaro/ptah-console/internal/api"
 	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
-	"github.com/stokaro/ptah-console/internal/decision"
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 	"github.com/stokaro/ptah-console/internal/gen/ptah/console/v1/consolev1connect"
 	"github.com/stokaro/ptah-console/internal/kube"
@@ -88,7 +87,7 @@ func sourceServiceFor(t *testing.T, user string, before beforePatch) sourceServi
 	log := &bytes.Buffer{}
 	server := connect.NewServer(session.Interceptor(store, session.Cookies{}))
 	consolev1connect.RegisterDecisionServiceHandler(server,
-		api.NewDecisionService(factory{wrapped}, api.Scope{}, decision.NewLedger(), audit.New(log)))
+		api.NewDecisionService(factory{wrapped}, api.Scope{}, audit.New(log)))
 	ctx, info := connect.NewClientContext(t.Context())
 	info.RequestHeader().Set("Cookie", "ptah_console="+token)
 	return sourceService{

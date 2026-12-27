@@ -26,7 +26,6 @@ import (
 	"github.com/stokaro/ptah-console/internal/api"
 	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
-	"github.com/stokaro/ptah-console/internal/decision"
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 	"github.com/stokaro/ptah-console/internal/gen/ptah/console/v1/consolev1connect"
 	"github.com/stokaro/ptah-console/internal/kube"
@@ -176,7 +175,7 @@ func setSourceServiceReading(t *testing.T, answer patchAnswer, readFails readAns
 	store := session.NewStore(session.Options{})
 	server := connect.NewServer(session.Interceptor(store, session.Cookies{}))
 	consolev1connect.RegisterDecisionServiceHandler(server,
-		api.NewDecisionService(staticFactory{built}, api.Scope{}, decision.NewLedger(), audit.New(log)))
+		api.NewDecisionService(staticFactory{built}, api.Scope{}, audit.New(log)))
 	return sourceService{
 		client: consolev1connect.NewDecisionServiceClient(connect.NewClient(connectinprocess.New(server))),
 		ctx:    signedIn(t, store), store: built, audit: log, mu: &mu, patches: &patches, reads: &reads,
@@ -592,7 +591,10 @@ func TestSetSourceReportsTheAPIServersAnswer(t *testing.T) {
 			c.Assert(response.GetOutcome(), qt.Equals, row.outcome)
 			c.Assert(response.GetMessage(), qt.Contains, row.says)
 			c.Assert(service.sent(), qt.HasLen, 1)
-			c.Assert(auditLines(t, service.audit)[0]["outcome"], qt.Equals, row.audited)
+			lines := auditLines(t, service.audit)
+			c.Assert(lines, qt.HasLen, 1)
+			c.Assert(lines[0]["outcome"], qt.Equals, row.audited)
+			c.Assert(lines[0]["reason"], qt.Not(qt.Contains), row.says)
 		})
 	}
 }
@@ -608,7 +610,7 @@ func TestAReadOnlyConsoleRefusesAChangeOfSource(t *testing.T) {
 	store := session.NewStore(session.Options{})
 	server := connect.NewServer(session.Interceptor(store, session.Cookies{}), api.ReadOnly())
 	consolev1connect.RegisterDecisionServiceHandler(server,
-		api.NewDecisionService(staticFactory{built}, api.Scope{}, decision.NewLedger(), audit.Discard()))
+		api.NewDecisionService(staticFactory{built}, api.Scope{}, audit.Discard()))
 	decisions := consolev1connect.NewDecisionServiceClient(connect.NewClient(connectinprocess.New(server)))
 
 	_, err = decisions.SetSource(signedIn(t, store), setSource(consolev1.ResourceKind_RESOURCE_KIND_SCHEMA,

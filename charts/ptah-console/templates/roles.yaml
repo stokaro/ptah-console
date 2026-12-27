@@ -18,7 +18,7 @@ ClusterRole there instead of a Role of its own.
 {{- range $namespace := .Values.namespaces }}
 {{- range $role := list "viewer" "plan-reader" "desired-state-author" "diagnostic-reader" "approver" }}
 {{- $subjects := list -}}
-{{- if $.Values.oidc.enabled -}}
+{{- if and $.Values.oidc.enabled (not $.Values.oidc.delegated) -}}
 {{- range $.Values.oidc.subjects -}}
 {{- if has $role .roles -}}
 {{- $subjects = append $subjects (dict "apiGroup" "rbac.authorization.k8s.io" "kind" .kind "name" .name) -}}

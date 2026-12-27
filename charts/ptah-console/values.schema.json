@@ -30,10 +30,10 @@
       }
     },
     "replicaCount": {
-      "description": "Sessions live in the replica's memory, so at most one.",
+      "description": "More than one replica requires shared PostgreSQL sessions.",
       "type": "integer",
       "minimum": 0,
-      "maximum": 1
+      "maximum": 16
     },
     "installationID": { "$ref": "#/definitions/label" },
     "publicURL": { "type": "string", "pattern": "^https://[^/?#@\\s]+/?$" },
@@ -133,6 +133,47 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
+        "delegated": { "type": "boolean" },
+        "accountBindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issuer", "subject", "accountID"],
+            "properties": {
+              "issuer": { "type": "string", "pattern": "^https://" },
+              "subject": { "type": "string", "pattern": "^[ -~]{1,255}$" },
+              "externalID": { "type": "string", "minLength": 1, "maxLength": 255 },
+              "accountID": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" }
+            }
+          }
+        },
+        "providers": {
+          "type": "array",
+          "maxItems": 15,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "issuerURL", "clientID"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,52}[a-z0-9])?$" },
+              "issuerURL": { "type": "string", "pattern": "^https://" },
+              "clientID": { "type": "string", "pattern": "^[!-~]{1,255}$" },
+              "displayName": { "type": "string", "maxLength": 128 },
+              "issuerCA": { "type": "string" },
+              "extraScopes": { "type": "array", "maxItems": 16, "items": { "type": "string" } },
+              "clientSecret": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["secretName", "key"],
+                "properties": {
+                  "secretName": { "type": "string", "minLength": 1 },
+                  "key": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        },
         "issuerURL": { "type": "string" },
         "clientID": { "type": "string", "pattern": "^[!-~]{0,255}$" },
         "displayName": { "type": "string", "maxLength": 128 },
@@ -195,6 +236,98 @@
         "terminatedUpstream": { "type": "boolean" }
       }
     },
+    "nativeTargets": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "displayName", "apiServer", "serverName", "caBundle", "provider"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,54}[a-z0-9])?$" },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "apiServer": { "type": "string", "pattern": "^https://" },
+          "serverName": { "type": "string", "minLength": 1 },
+          "caBundle": { "type": "string", "minLength": 1 },
+          "connector": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["credentialSHA256", "expiresAt"],
+            "properties": {
+              "credentialSHA256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+              "expiresAt": { "type": "string", "format": "date-time" }
+            }
+          },
+          "provider": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issuerURL", "clientID"],
+            "properties": {
+              "issuerURL": { "type": "string", "pattern": "^https://" },
+              "clientID": { "type": "string", "pattern": "^[!-~]{1,255}$" },
+              "displayName": { "type": "string", "maxLength": 128 },
+              "issuerCA": { "type": "string" },
+              "extraScopes": { "type": "array", "maxItems": 16, "items": { "type": "string" } },
+              "clientSecret": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["secretName", "key"],
+                "properties": {
+                  "secretName": { "type": "string", "minLength": 1 },
+                  "key": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "historySecret": { "type": "string" }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "secretName": { "type": "string" },
+        "generation": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "peerTLSSecret": { "type": "string" },
+        "peerServerName": { "type": "string", "pattern": "^([a-zA-Z0-9][a-zA-Z0-9.-]*)?$" }
+      }
+    },
+    "scim": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["issuer", "credentialSHA256"],
+      "properties": {
+        "issuer": { "type": "string", "pattern": "^https://" },
+        "credentialSHA256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+      }
+    },
+    "policy": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["accounts", "connection", "methods"],
+            "properties": {
+              "accounts": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "connection": { "type": "string", "minLength": 1 },
+              "methods": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
     "trustedProxies": {
       "description": "Networks whose X-Forwarded-For is read. The console checks each one fully at start.",
       "type": "array",
@@ -240,6 +373,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "ingressFrom": { "type": "array" },
+        "extraEgress": { "type": "array" },
         "apiServer": {
           "type": "object",
           "additionalProperties": false,
@@ -266,8 +400,26 @@
     "required": ["oidc"]
   },
   "then": {
+    "if": {
+      "properties": {
+        "oidc": { "properties": { "delegated": { "const": true } }, "required": ["delegated"] }
+      }
+    },
+    "then": {
+      "required": ["accounts"],
+      "properties": {
+        "accounts": { "minItems": 1 },
+        "nativeTargets": { "maxItems": 0 },
+        "oidc": { "properties": { "subjects": { "maxItems": 0 } } }
+      }
+    },
+    "else": {
+      "properties": {
+        "accounts": { "maxItems": 0 },
+        "oidc": { "properties": { "accountBindings": { "maxItems": 0 }, "providers": { "maxItems": 0 } } }
+      }
+    },
     "properties": {
-      "accounts": { "maxItems": 0 },
       "oidc": {
         "required": ["issuerURL", "clientID"],
         "properties": {
@@ -281,6 +433,14 @@
     "required": ["accounts", "passwords"],
     "properties": {
       "accounts": { "minItems": 1 },
+      "nativeTargets": { "maxItems": 0 },
+      "oidc": {
+        "properties": {
+          "delegated": { "const": false },
+          "accountBindings": { "maxItems": 0 },
+          "providers": { "maxItems": 0 }
+        }
+      },
       "passwords": {
         "required": ["secretName"],
         "properties": { "secretName": { "minLength": 1 } }

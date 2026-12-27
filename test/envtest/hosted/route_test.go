@@ -2,6 +2,7 @@ package hosted_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +97,7 @@ type routing struct {
 	browser   string
 	namespace string
 	b         *standIn
+	auditPath string
 	// ping, when set, is the console's agent ping; frozen, when set, carries
 	// cluster-a's agent through a proxy that start sets it to.
 	ping   time.Duration
@@ -187,6 +189,10 @@ func (r *routing) start(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	certificates := newPKI(t)
 	dir := t.TempDir()
+	auditFile, err := os.Create(filepath.Join(dir, "audit.jsonl"))
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = auditFile.Close() })
+	r.auditPath = auditFile.Name()
 	alexHash, err := accounts.Hash([]byte("alex-secret"), accounts.MinCost)
 	c.Assert(err, qt.IsNil)
 	samHash, err := accounts.Hash([]byte("sam-secret"), accounts.MinCost)
@@ -215,6 +221,7 @@ registry:
 		done <- hosted.Run(ctx, hosted.Options{
 			ConfigPath: configPath, PasswordsPath: passwordsPath, Listen: "127.0.0.1:0",
 			TLSTerminatedUpstream: true, Kube: consoleConfig(t),
+			Audit:       audit.New(auditFile),
 			Assets:      fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 			Listening:   func(addr net.Addr) { browser <- addr },
 			AgentListen: "127.0.0.1:0", AgentTLSCertFile: certificates.certFile, AgentTLSKeyFile: certificates.keyFile,
@@ -244,6 +251,23 @@ registry:
 		}
 		c.Assert(meta.IsStatusConditionTrue(entry.Status.Conditions, consolev1alpha1.ConditionConnected), qt.IsTrue, qt.Commentf("%s never connected", key))
 	}
+}
+
+func (r *routing) auditEvents(t *testing.T, action string) []map[string]any {
+	t.Helper()
+	c := qt.New(t)
+	data, err := os.ReadFile(r.auditPath)
+	c.Assert(err, qt.IsNil)
+	var events []map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	for decoder.More() {
+		var event map[string]any
+		c.Assert(decoder.Decode(&event), qt.IsNil)
+		if event["action"] == action {
+			events = append(events, event)
+		}
+	}
+	return events
 }
 
 // runAgent holds an agent's channel open for the test, acting through base.
@@ -331,6 +355,12 @@ func TestARequestReachesOnlyTheClusterItNames(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(len(r.b.requests()) > before, qt.IsTrue, qt.Commentf("the decision for cluster B never reached it"))
+	events := r.auditEvents(t, "DecisionService/ApproveSchemaPlan")
+	c.Assert(events, qt.HasLen, 1)
+	c.Assert(events[0]["context"], qt.Equals, routeB)
+	c.Assert(events[0]["account"], qt.Equals, "alex")
+	c.Assert(events[0]["outcome"], qt.Equals, audit.Unknown)
+	c.Assert(events[0]["planFingerprint"], qt.Equals, "")
 	approvals := &operatorv1alpha1.PtahSchemaApprovalList{}
 	c.Assert(plane.Admin.List(t.Context(), approvals, client.InNamespace("storefront")), qt.IsNil)
 	c.Assert(approvals.Items, qt.HasLen, 0, qt.Commentf("the decision for cluster B reached cluster A"))
@@ -430,4 +460,13 @@ func TestAFrozenAgentIsDisconnected(t *testing.T) {
 		_, err := scope.ListNamespaces(to(ctx, alex, routeA), &consolev1.ListNamespacesRequest{})
 		return connect.CodeOf(err) == connect.CodeUnavailable && strings.Contains(err.Error(), "the cluster's agent is not connected")
 	})
+	decisions := consolev1connect.NewDecisionServiceClient(r.transport())
+	_, err = decisions.RequestRead(to(t.Context(), alex, routeA), &consolev1.RequestReadRequest{
+		Kind: consolev1.ResourceKind_RESOURCE_KIND_SCHEMA, Namespace: "storefront", Name: "shop", Uid: "shop-uid",
+	})
+	c.Assert(connect.CodeOf(err), qt.Equals, connect.CodeUnavailable)
+	events := r.auditEvents(t, "DecisionService/RequestRead")
+	c.Assert(events, qt.HasLen, 1)
+	c.Assert(events[0]["context"], qt.Equals, routeA)
+	c.Assert(events[0]["outcome"], qt.Equals, audit.Unavailable)
 }

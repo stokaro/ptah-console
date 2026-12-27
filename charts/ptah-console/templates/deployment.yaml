@@ -1,6 +1,7 @@
 {{- $tls := include "ptah-console.tls" . -}}
 {{- $scheme := ternary "HTTPS" "HTTP" (eq $tls "true") -}}
 {{- $portName := ternary "https" "http" (eq $tls "true") -}}
+{{- $peers := include "ptah-console.peers" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,10 +10,19 @@ metadata:
   labels:
     {{- include "ptah-console.labels" . | nindent 4 }}
 spec:
+  {{- if .Values.state.secretName }}
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- else }}
   # Sessions live in the one replica's memory; a rollout replaces it whole.
   replicas: {{ .Values.replicaCount }}
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "ptah-console.selectorLabels" . | nindent 6 }}
@@ -42,9 +52,24 @@ spec:
         - name: console
           image: {{ include "ptah-console.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if $peers }}
+          env:
+            - name: PTAH_CONSOLE_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          {{- end }}
           args:
             - serve
             - --config=/etc/ptah-console/configuration/configuration.yaml
+            {{- if .Values.audit.historySecret }}
+            - --audit-database-file=/etc/ptah-console/audit/connection
+            {{- end }}
+            {{- if .Values.state.secretName }}
+            - --session-database-file=/etc/ptah-console/state/connection
+            - --session-key-file=/etc/ptah-console/state/key
+            - --session-generation={{ .Values.state.generation }}
+            {{- end }}
             {{- if .Values.oidc.enabled }}
             {{- if .Values.oidc.clientSecret.secretName }}
             - --oidc-client-secret-file=/etc/ptah-console/oidc/{{ .Values.oidc.clientSecret.key }}
@@ -67,6 +92,13 @@ spec:
             - --agent-tls-cert-file=/etc/ptah-console/agent-tls/tls.crt
             - --agent-tls-key-file=/etc/ptah-console/agent-tls/tls.key
             {{- end }}
+            {{- if $peers }}
+            - --peer-address=$(PTAH_CONSOLE_POD_IP)
+            - --peer-server-name={{ .Values.state.peerServerName }}
+            - --peer-cert-file=/etc/ptah-console/peer/tls.crt
+            - --peer-key-file=/etc/ptah-console/peer/tls.key
+            - --peer-ca-file=/etc/ptah-console/peer/ca.crt
+            {{- end }}
           ports:
             - name: {{ $portName }}
               containerPort: 8443
@@ -74,6 +106,11 @@ spec:
             {{- if .Values.agents.enabled }}
             - name: agents
               containerPort: 8444
+              protocol: TCP
+            {{- end }}
+            {{- if $peers }}
+            - name: peers
+              containerPort: 8445
               protocol: TCP
             {{- end }}
           readinessProbe:
@@ -98,6 +135,16 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.audit.historySecret }}
+            - name: audit-database
+              mountPath: /etc/ptah-console/audit
+              readOnly: true
+            {{- end }}
+            {{- if .Values.state.secretName }}
+            - name: shared-state
+              mountPath: /etc/ptah-console/state
+              readOnly: true
+            {{- end }}
             - name: configuration
               mountPath: /etc/ptah-console/configuration
               readOnly: true
@@ -106,6 +153,20 @@ spec:
             - name: oidc
               mountPath: /etc/ptah-console/oidc
               readOnly: true
+            {{- end }}
+            {{- range .Values.oidc.providers }}
+            {{- if .clientSecret }}
+            - name: provider-{{ .id }}
+              mountPath: /etc/ptah-console/providers/{{ .id }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- range .Values.nativeTargets }}
+            {{- if .provider.clientSecret }}
+            - name: target-{{ .id }}
+              mountPath: /etc/ptah-console/targets/{{ .id }}
+              readOnly: true
+            {{- end }}
             {{- end }}
             {{- else }}
             - name: passwords
@@ -122,7 +183,22 @@ spec:
               mountPath: /etc/ptah-console/agent-tls
               readOnly: true
             {{- end }}
+            {{- if $peers }}
+            - name: peer-tls
+              mountPath: /etc/ptah-console/peer
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if .Values.audit.historySecret }}
+        - name: audit-database
+          secret:
+            secretName: {{ .Values.audit.historySecret | quote }}
+        {{- end }}
+        {{- if .Values.state.secretName }}
+        - name: shared-state
+          secret:
+            secretName: {{ .Values.state.secretName | quote }}
+        {{- end }}
         - name: configuration
           configMap:
             name: {{ include "ptah-console.fullname" . }}
@@ -134,6 +210,26 @@ spec:
             items:
               - key: {{ .Values.oidc.clientSecret.key }}
                 path: {{ .Values.oidc.clientSecret.key }}
+        {{- end }}
+        {{- range .Values.oidc.providers }}
+        {{- if .clientSecret }}
+        - name: provider-{{ .id }}
+          secret:
+            secretName: {{ .clientSecret.secretName | quote }}
+            items:
+              - key: {{ .clientSecret.key | quote }}
+                path: secret
+        {{- end }}
+        {{- end }}
+        {{- range .Values.nativeTargets }}
+        {{- if .provider.clientSecret }}
+        - name: target-{{ .id }}
+          secret:
+            secretName: {{ .provider.clientSecret.secretName | quote }}
+            items:
+              - key: {{ .provider.clientSecret.key | quote }}
+                path: secret
+        {{- end }}
         {{- end }}
         {{- else }}
         - name: passwords
@@ -152,6 +248,11 @@ spec:
                 path: tls.crt
               - key: tls.key
                 path: tls.key
+        {{- end }}
+        {{- if $peers }}
+        - name: peer-tls
+          secret:
+            secretName: {{ .Values.state.peerTLSSecret | quote }}
         {{- end }}
         {{- if .Values.agents.enabled }}
         - name: agent-tls
