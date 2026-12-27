@@ -142,6 +142,23 @@ func TestASchemaOutcomeIsUnknownUntilTheProofIsRead(t *testing.T) {
 	}
 }
 
+func TestUnknownOutcomeIsDatedByTheApply(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ended := metav1.NewTime(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
+	observed := metav1.NewTime(ended.Add(5 * time.Minute))
+	applying := condition("Applying", metav1.ConditionFalse, "OutcomeUnknown")
+	applying.LastTransitionTime = ended
+	failure := condition("ReconciliationFailed", metav1.ConditionFalse, "Succeeded")
+	failure.LastTransitionTime = observed
+	schema := pendingProof(operatorv1alpha1.PendingObservationOutcomeUnknown, schemaWith(applying, failure))
+
+	attention := model.Schema(schema).GetAttention()
+
+	c.Assert(kinds(attention), qt.DeepEquals, []consolev1.AttentionKind{consolev1.AttentionKind_ATTENTION_KIND_OUTCOME_UNKNOWN})
+	c.Assert(attention[0].GetSince().AsTime(), qt.Equals, ended.Time)
+}
+
 // Once the proof's Plan is consumed the record is gone, and what holds the
 // schema is whatever that Plan published.
 func TestASchemaOutcomeTheProofReadSettledIsNotUnknown(t *testing.T) {

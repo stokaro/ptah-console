@@ -285,6 +285,25 @@ func TestAPolicyRefusalIsNotDatedByApprovalRequired(t *testing.T) {
 	c.Assert(attention[0].GetSince(), qt.IsNil)
 }
 
+func TestAPolicyRefusalIsDatedByTheLatestPublicationOfItsPlan(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	schema := heldByPolicy()
+	earlier := metav1.NewTime(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
+	published := metav1.NewTime(earlier.Add(time.Hour))
+	later := metav1.NewTime(published.Add(time.Minute))
+	schema.Status.Journal = &operatorv1alpha1.LifecycleJournal{Entries: []operatorv1alpha1.JournalEntry{
+		{Type: operatorv1alpha1.JournalPlanPublished, At: earlier, Plan: schema.Status.Plan.Name},
+		{Type: operatorv1alpha1.JournalPlanPublished, At: published, Plan: schema.Status.Plan.Name},
+		{Type: operatorv1alpha1.JournalPlanPublished, At: later, Plan: "another-plan"},
+	}}
+
+	attention := model.Schema(schema).GetAttention()
+
+	c.Assert(kinds(attention), qt.DeepEquals, []consolev1.AttentionKind{blockedKind})
+	c.Assert(attention[0].GetSince().AsTime(), qt.Equals, published.Time)
+}
+
 // blockedMigration is a migration with Blocked true for a reason, as every
 // site that blocks one writes it: Ready and Progressing false for the same
 // reason (migrationBlocked, migrationRealmBlocked and the history harvest).
