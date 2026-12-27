@@ -210,8 +210,11 @@ body, and the HTML report keeps each step's arguments. `sendPassword` in
 `web/e2e/lab.ts` fills the field with a placeholder and sends the form's
 request again from the test runner with the password in it. Before the
 Acceptance workflow uploads the recordings, `hack/e2e/secretscan` looks in
-them for every fact named `*_PASSWORD`, inside the traces' zip archives and
-the report's embedded data, and refuses the upload if it finds one.
+them for every fact named `*_PASSWORD`. The runner also records the lab's
+launch tokens, session cookies and rotated agent credentials outside the
+artifact paths. `secretscan` redacts these inside the traces and HTML report,
+then scans the upload paths for every recorded credential and refuses the
+upload if any remain. The agent command is masked in the acceptance video.
 
 The browser and the server speak Connect. `proto/ptah/console/v1` is the
 contract; `internal/gen` and `web/app/src/gen` are generated from it and

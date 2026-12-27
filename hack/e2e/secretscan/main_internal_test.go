@@ -414,3 +414,41 @@ func TestRefusesWhatItCannotExamine(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordedCredentialsAreRedactedBeforeUpload(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	dir := c.TempDir()
+	const (
+		launch = "fake_launch_token_for_this_trace"
+		cookie = "fake_session_cookie_for_this_trace"
+		agent  = "fake_agent_credential_for_this_trace"
+	)
+	factsPath := filepath.Join(dir, "facts")
+	recordedPath := filepath.Join(dir, "recorded")
+	tracePath := filepath.Join(dir, "trace.zip")
+	reportPath := filepath.Join(dir, "index.html")
+	network := `{"cookie":"ptah_console=` + cookie + `","credential":"` + agent + `"}`
+	trace := zipped(entry{"test.trace", `{"url":"http://127.0.0.1/#t=` + launch + `"}`}, entry{"1-trace.network", network})
+	c.Assert(os.WriteFile(recordedPath, []byte("LOCAL_LAUNCH_TOKEN="+launch+"\nSESSION_COOKIE="+cookie+"\nAGENT_CREDENTIAL="+agent+"\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(tracePath, []byte(trace), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(reportPath, []byte(report(network)), 0o600), qt.IsNil)
+	var log bytes.Buffer
+
+	cleaned := run([]string{"-facts", factsPath, "-recorded", recordedPath, tracePath, reportPath}, &log, &log)
+	verified := run([]string{"-facts", recordedPath, tracePath, reportPath}, &log, &log)
+
+	c.Assert(cleaned, qt.Equals, 0, qt.Commentf("%s", log.String()))
+	c.Assert(verified, qt.Equals, 0, qt.Commentf("%s", log.String()))
+	archive, err := zip.OpenReader(tracePath)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = archive.Close() })
+	c.Assert(archive.File, qt.HasLen, 2)
+	content, err := archive.Open("1-trace.network")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = content.Close() })
+	data, err := readBounded(content)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Equals, `{"cookie":"ptah_console=[redacted]","credential":"[redacted]"}`)
+	printsNoPassword(c, log.String(), launch, cookie, agent)
+}

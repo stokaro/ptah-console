@@ -5,10 +5,11 @@ import {
   type Locator,
   type Page,
   type Request,
+  type Response,
   type Route,
 } from "@playwright/test"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { request as httpsRequest } from "node:https"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -43,6 +44,31 @@ export function fact(name: string): string {
  */
 export function outPath(name: string): string {
   return path.join(outDir, name)
+}
+
+const runtimeFacts = "recorded-credentials"
+const runtimeCredential = /^[A-Za-z0-9_-]{12,}$/
+
+// Keep the values outside test output. The artifact step removes them from
+// the trace and report, then checks the exact paths it uploads.
+function recordCredential(name: string, value: string) {
+  if (!runtimeCredential.test(value)) {
+    throw new Error(`unexpected format for ${name}`)
+  }
+  appendFileSync(outPath(runtimeFacts), `${name}=${value}\n`, { mode: 0o600 })
+}
+
+async function recordResponseCredentials(response: Response) {
+  for (const header of await response.headerValues("set-cookie")) {
+    const cookie = /^(?:__Host-)?ptah_console(?:_oidc)?=([^;]+)/.exec(header)
+    if (cookie) {
+      recordCredential("SESSION_COOKIE", cookie[1])
+    }
+  }
+  if (response.ok() && new URL(response.url()).pathname.endsWith("/IssueChannelCredential")) {
+    const { credential } = (await response.json()) as { credential: string }
+    recordCredential("AGENT_CREDENTIAL", credential)
+  }
 }
 
 /**
@@ -362,6 +388,35 @@ export const test = base.extend<{ lab: Lab }>({
     const startedAt = Date.now()
     const seconds = () => (Date.now() - startedAt) / 1000
     const children: ChildProcess[] = []
+    const guard = outPath(`credential-capture-incomplete-${testInfo.testId}`)
+    writeFileSync(guard, "Capture is in progress.\n")
+    let captureFailed = false
+    const pending = new Set<Promise<void>>()
+    const capture = (response: Response) => {
+      const task = recordResponseCredentials(response)
+        .catch(() => {
+          captureFailed = true
+        })
+        .finally(() => {
+          pending.delete(task)
+        })
+      pending.add(task)
+    }
+    const context = page.context()
+    context.on("response", capture)
+    await page.addInitScript(() => {
+      // Make the agent command unreadable in video frames as soon as it
+      // appears. Keep its text for the row to install the credential.
+      new MutationObserver(() => {
+        for (const block of document.querySelectorAll<HTMLElement>(
+          'pre[aria-label="On the target"]'
+        )) {
+          if (block.textContent?.includes("--from-literal=credential=")) {
+            block.style.visibility = "hidden"
+          }
+        }
+      }).observe(document, { childList: true, subtree: true, characterData: true })
+    })
     const cuts: Film["cuts"] = []
     let origin = ""
     const sendHostedSignIn = async (account: Account, password?: string) => {
@@ -388,7 +443,9 @@ export const test = base.extend<{ lab: Lab }>({
         }
         const started = await start(who, namespaces)
         children.push(started.child)
-        origin = new URL(started.link).origin
+        const address = new URL(started.link)
+        origin = address.origin
+        recordCredential("LOCAL_LAUNCH_TOKEN", address.hash.slice(3))
         await page.goto(started.link)
         // Signed in once the page names the identity the session acts as.
         await expect(page.getByText(`e2e-${who}`).first()).toBeVisible({ timeout: 60_000 })
@@ -455,6 +512,8 @@ export const test = base.extend<{ lab: Lab }>({
         }
       },
     })
+    context.off("response", capture)
+    await Promise.all(pending)
     for (const child of children) {
       child.kill()
     }
@@ -465,6 +524,10 @@ export const test = base.extend<{ lab: Lab }>({
       cuts,
     }
     writeFileSync(testInfo.outputPath("film.json"), JSON.stringify(film))
+    if (captureFailed) {
+      throw new Error("could not record every runtime credential for artifact redaction")
+    }
+    rmSync(guard)
   },
 })
 

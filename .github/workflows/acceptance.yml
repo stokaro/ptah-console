@@ -222,22 +222,25 @@ jobs:
             cp "${{ runner.temp }}/e2e/$who-audit.log" "film/$who-audit.log" 2>/dev/null || true
           done
           printf 'operator %s\n' "${{ steps.operator.outputs.commit }}" > film/versions.txt
-      # A trace keeps what the page typed and sent, and the HTML report each
-      # step's arguments. web/e2e/lab.ts never gives the page a password; this
-      # refuses the upload if one got in all the same, naming the file and
-      # the fact without printing the value.
-      - name: Look for the lab's passwords in the recordings
-        id: passwords
+      # The browser never types a password. It still needs launch links,
+      # session cookies and agent credentials during the run, so remove
+      # those from the recordings before scanning the exact upload paths.
+      - name: Redact and scan the recordings for credentials
+        id: credentials
         if: always()
         env:
           OUT_DIR: ${{ runner.temp }}/e2e
         shell: bash
         run: |
           set -euo pipefail
+          if compgen -G "$OUT_DIR/credential-capture-incomplete-*" > /dev/null; then
+            echo "Credential capture was incomplete."
+            exit 1
+          fi
           mapfile -t recordings <<<"$RECORDINGS"
-          go run ./hack/e2e/secretscan -facts "$OUT_DIR/facts" "${recordings[@]}"
+          go run ./hack/e2e/secretscan -facts "$OUT_DIR/facts" -recorded "$OUT_DIR/recorded-credentials" "${recordings[@]}"
       - name: Keep the recordings
-        if: always() && steps.passwords.outcome == 'success'
+        if: always() && steps.credentials.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ptah-console-acceptance
