@@ -394,7 +394,8 @@ message Schema {
 
 // Journal is the bounded record of a resource's lifecycle the operator keeps
 // in status.journal: significant events only, at most 64 of them, none more
-// than 30 days older than the newest.
+// than 30 days older than the newest, except for the outstanding plan and
+// its approval.
 message Journal {
   // From when the journal is complete. An event before it may be missing.
   google.protobuf.Timestamp covered_since = 1;
@@ -431,6 +432,8 @@ message JournalEntry {
   RunFailure failure = 15;
   string acknowledgment = 16;
   string acknowledged_by = 17;
+  // The earlier plan this PlanPublished entry took the place of.
+  string replaced = 19;
 }
 
 // RunFailure is where a migration run stopped. It carries no engine message:
