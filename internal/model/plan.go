@@ -32,7 +32,6 @@ func SchemaPlanForDisplay(read planread.DisplayPlan, selection consolev1.PlanSel
 		Destructive:                read.Destructive,
 		PrivilegeChanges:           read.PrivilegeChanges,
 		UnrecordedPrivilegeChanges: read.UnrecordedPrivilegeChanges,
-		StatementCount:             int32(len(read.Statements)),
 		CreatedAt:                  timestamp(&read.CreatedAt),
 		CompletedAt:                timestamp(read.CompletedAt),
 		SqlAccess:                  consolev1.SqlAccess_SQL_ACCESS_DISPLAY_ONLY,
