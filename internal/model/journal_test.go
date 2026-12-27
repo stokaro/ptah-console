@@ -35,7 +35,7 @@ func TestTheJournalIsCarriedAsTheOperatorKeptIt(t *testing.T) {
 		CoveredSince: at(0),
 		Entries: []operatorv1alpha1.JournalEntry{
 			{Type: operatorv1alpha1.JournalPlanPublished, At: at(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true, Replaced: "ptah-plan-old"},
-			{Type: operatorv1alpha1.JournalApprovalAccepted, At: at(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice"},
+			{Type: operatorv1alpha1.JournalApprovalAccepted, At: at(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice", ApprovalUID: "uid-a"},
 			{Type: operatorv1alpha1.JournalApplyFinished, At: at(4), StartedAt: &started, Plan: "ptah-plan-a", Outcome: operatorv1alpha1.JournalSucceeded},
 			{Type: operatorv1alpha1.JournalVerified, At: at(5), Plan: "ptah-plan-a", Outcome: operatorv1alpha1.JournalInSync},
 			{Type: operatorv1alpha1.JournalOperationFailed, At: at(10), LastAt: &last, Count: 3, Operation: "Observe", Reason: "DatabaseUnreachable"},
@@ -48,7 +48,7 @@ func TestTheJournalIsCarriedAsTheOperatorKeptIt(t *testing.T) {
 		CoveredSince: pb(0),
 		Entries: []*consolev1.JournalEntry{
 			{Type: "PlanPublished", At: pb(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true, Replaced: "ptah-plan-old"},
-			{Type: "ApprovalAccepted", At: pb(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice"},
+			{Type: "ApprovalAccepted", At: pb(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice", ApprovalUid: "uid-a"},
 			{Type: "ApplyFinished", At: pb(4), StartedAt: pb(3), Plan: "ptah-plan-a", Outcome: "Succeeded"},
 			{Type: "Verified", At: pb(5), Plan: "ptah-plan-a", Outcome: "InSync"},
 			{Type: "OperationFailed", At: pb(10), LastAt: pb(12), Count: 3, Operation: "Observe", Reason: "DatabaseUnreachable"},

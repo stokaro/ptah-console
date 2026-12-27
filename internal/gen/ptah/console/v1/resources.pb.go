@@ -2630,6 +2630,8 @@ type JournalEntry struct {
 	Failure         *RunFailure `protobuf:"bytes,15,opt,name=failure,proto3" json:"failure,omitempty"`
 	Acknowledgment  string      `protobuf:"bytes,16,opt,name=acknowledgment,proto3" json:"acknowledgment,omitempty"`
 	AcknowledgedBy  string      `protobuf:"bytes,17,opt,name=acknowledged_by,json=acknowledgedBy,proto3" json:"acknowledged_by,omitempty"`
+	// The UID identifying the approval, when the operator recorded it.
+	ApprovalUid string `protobuf:"bytes,18,opt,name=approval_uid,json=approvalUid,proto3" json:"approval_uid,omitempty"`
 	// The earlier plan this PlanPublished entry took the place of.
 	Replaced      string `protobuf:"bytes,19,opt,name=replaced,proto3" json:"replaced,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2781,6 +2783,13 @@ func (x *JournalEntry) GetAcknowledgment() string {
 func (x *JournalEntry) GetAcknowledgedBy() string {
 	if x != nil {
 		return x.AcknowledgedBy
+	}
+	return ""
+}
+
+func (x *JournalEntry) GetApprovalUid() string {
+	if x != nil {
+		return x.ApprovalUid
 	}
 	return ""
 }
@@ -5026,7 +5035,7 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\rapproval_open\x18\x17 \x01(\bR\fapprovalOpen\"\x83\x01\n" +
 	"\aJournal\x12?\n" +
 	"\rcovered_since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\fcoveredSince\x127\n" +
-	"\aentries\x18\x02 \x03(\v2\x1d.ptah.console.v1.JournalEntryR\aentries\"\x81\x05\n" +
+	"\aentries\x18\x02 \x03(\v2\x1d.ptah.console.v1.JournalEntryR\aentries\"\xa4\x05\n" +
 	"\fJournalEntry\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12*\n" +
 	"\x02at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x129\n" +
@@ -5048,7 +5057,8 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x10applied_versions\x18\x0e \x01(\x05R\x0fappliedVersions\x125\n" +
 	"\afailure\x18\x0f \x01(\v2\x1b.ptah.console.v1.RunFailureR\afailure\x12&\n" +
 	"\x0eacknowledgment\x18\x10 \x01(\tR\x0eacknowledgment\x12'\n" +
-	"\x0facknowledged_by\x18\x11 \x01(\tR\x0eacknowledgedBy\x12\x1a\n" +
+	"\x0facknowledged_by\x18\x11 \x01(\tR\x0eacknowledgedBy\x12!\n" +
+	"\fapproval_uid\x18\x12 \x01(\tR\vapprovalUid\x12\x1a\n" +
 	"\breplaced\x18\x13 \x01(\tR\breplaced\"\xa4\x01\n" +
 	"\n" +
 	"RunFailure\x12\x18\n" +

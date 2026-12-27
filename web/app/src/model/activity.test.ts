@@ -34,10 +34,10 @@ function migration(name: string, entries: Entry[]) {
   )
 }
 
-function approval(name: string, by: string, minutes: number) {
+function approval(name: string, by: string, minutes: number, uid = `uid-${name}`) {
   return create(DecisionSchema, {
     kind: DecisionKind.SCHEMA_APPROVAL,
-    ref: { namespace: "application", name },
+    ref: { namespace: "application", name, uid },
     ownerName: "storefront",
     planName: "ptah-plan-a",
     decidedBy: by,
@@ -54,6 +54,7 @@ describe("The activity of a schema's journal", () => {
       at: at(3),
       plan: "ptah-plan-a",
       approval: "approve-a",
+      approvalUid: "uid-approve-a",
       approver: "alice",
     },
     {
@@ -111,6 +112,38 @@ describe("The activity of a schema's journal", () => {
     expect(
       entries.filter((entry) => entry.type === "approval").map((entry) => entry.title)
     ).toEqual(["Approval by alice accepted", "Plan approved by bob"])
+  })
+
+  it("keeps distinct and unidentifiable acceptances when a name is reused", () => {
+    const entries = activity(
+      [
+        schema("storefront", [
+          { type: "ApprovalAccepted", at: at(1), approval: "approve-a", approver: "old" },
+          {
+            type: "ApprovalAccepted",
+            at: at(2),
+            approval: "approve-a",
+            approvalUid: "old-uid",
+            approver: "alice",
+          },
+          {
+            type: "ApprovalAccepted",
+            at: at(4),
+            approval: "approve-a",
+            approvalUid: "new-uid",
+            approver: "bob",
+          },
+        ]),
+      ],
+      [approval("approve-a", "bob", 3, "new-uid")]
+    )
+
+    expect(entries.map((entry) => entry.title)).toEqual([
+      "Plan approved by bob",
+      "Approval by alice accepted",
+      "Approval by old accepted",
+    ])
+    expect(entries[2].details).toContain("Approval identity was not recorded.")
   })
 
   it("says an Apply of unknown outcome is settled by reading, never by running it again", () => {
