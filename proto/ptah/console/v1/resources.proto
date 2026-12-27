@@ -436,6 +436,10 @@ message JournalEntry {
   string approval_uid = 18;
   // The earlier plan this PlanPublished entry took the place of.
   string replaced = 19;
+  string operation_id = 20;
+  string plan_uid = 21;
+  string job_name = 22;
+  string job_uid = 23;
 }
 
 // RunFailure is where a migration run stopped. It carries no engine message:
@@ -584,6 +588,22 @@ message MigrationRun {
   string message = 7;
   // Where a failed or partial run stopped.
   RunFailure failure = 8;
+  string operation_id = 9;
+  string plan_name = 10;
+  string plan_uid = 11;
+  string plan_fingerprint = 12;
+  string target_identity_digest = 13;
+  bool target_identity_reported = 14;
+  string execution_binding_id = 15;
+  MigrationRunAuthorization authorization = 16;
+}
+
+message MigrationRunAuthorization {
+  string kind = 1;
+  string approval_name = 2;
+  string approval_uid = 3;
+  string approver = 4;
+  google.protobuf.Timestamp approved_at = 5;
 }
 
 message UnresolvedRun {

@@ -146,6 +146,19 @@ describe("The activity of a schema's journal", () => {
     expect(entries[2].details).toContain("Approval identity was not recorded.")
   })
 
+  it("keeps a possibly shortened journal name out of the person filter", () => {
+    const prefix = "ø".repeat(512)
+    const full = `${prefix}-alice`
+    const entries = activity(
+      [schema("storefront", [{ type: "ApprovalAccepted", at: at(1), approver: prefix }])],
+      [approval("approve-a", full, 2)]
+    )
+
+    expect(deciders(entries)).toEqual([full])
+    expect(entries[1].title).toContain(prefix)
+    expect(entries[1].details).toContain("The journal may have shortened this name.")
+  })
+
   it("says an Apply of unknown outcome is settled by reading, never by running it again", () => {
     const [entry] = activity(
       [
@@ -227,6 +240,41 @@ describe("The activity of a migration's journal", () => {
       ["Run found nothing to apply", "ok"],
       ["Run applied 2 versions", "ok"],
     ])
+  })
+
+  it("shows an uncertain run as unresolved and keeps its provenance on the later read", () => {
+    const resource = migration("billing", [
+      {
+        type: "RunFinished",
+        at: at(3),
+        outcome: "Unknown",
+        operationId: "run-a",
+        planUid: "plan-a",
+        approvalUid: "approval-a",
+        jobName: "billing-apply",
+        jobUid: "job-a",
+      },
+      { type: "Verified", at: at(4), outcome: "Blocked", operationId: "run-a" },
+    ])
+    resource.migration!.unresolvedRun = create(MigrationSchema, {
+      unresolvedRun: { operationId: "run-a" },
+    }).unresolvedRun
+
+    const [read, run] = activity([resource], [])
+
+    expect(run.title).toBe("Run outcome unknown · unresolved")
+    expect(run.details).toEqual(
+      expect.arrayContaining([
+        "Run run-a",
+        "Plan UID plan-a",
+        "Approval UID approval-a",
+        "Job billing-apply",
+        "Job UID job-a",
+      ])
+    )
+    expect(run.details.join(" ")).toContain("acknowledge this run")
+    expect(read.title).toBe("Read after the run: the history is blocked")
+    expect(read.details).toContain("Run run-a")
   })
 
   // The operator's partial-run reading at v0.2.14 ends with RunFinished
