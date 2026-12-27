@@ -438,6 +438,44 @@ func TestARefusalThatLiftedIsNotSaidAfterTheNextClaimFails(t *testing.T) {
 	c.Assert(contains(got, blockedKind), qt.IsFalse, qt.Commentf("attention: %v", got))
 }
 
+func TestMigrationClaimFailureNeedsAttention(t *testing.T) {
+	t.Parallel()
+	const refused = "Git source refused: the repository could not be read"
+	failure := consolev1.AttentionKind_ATTENTION_KIND_FAILED
+	tests := []struct {
+		name       string
+		reason     string
+		generation int64
+		kinds      []consolev1.AttentionKind
+		messages   []string
+	}{
+		{name: "refused Git source", reason: "OperationFailed", generation: 1, kinds: []consolev1.AttentionKind{failure}, messages: []string{refused}},
+		{name: "another reason", reason: "NoPendingMigrations", generation: 1},
+		{name: "an older spec", reason: "OperationFailed", generation: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			migration := realmRefusalLifted()
+			migration.Status.Phase = operatorv1alpha1.MigrationPhaseFailed
+			migration.Status.ActiveOperation = nil
+			progressing := condition("Progressing", metav1.ConditionFalse, test.reason)
+			progressing.ObservedGeneration = test.generation
+			progressing.Message = refused
+			setConditions(&migration.Status.Conditions, condition("Ready", metav1.ConditionFalse, "OperationFailed"), progressing)
+
+			attention := model.Migration(migration).GetAttention()
+			var messages []string
+			for _, item := range attention {
+				messages = append(messages, item.GetReason())
+			}
+			c.Assert(kinds(attention), qt.DeepEquals, append(make([]consolev1.AttentionKind, 0, len(test.kinds)), test.kinds...))
+			c.Assert(messages, qt.DeepEquals, test.messages)
+		})
+	}
+}
+
 // A migration that was blocked and is not any more is not blocked, whatever
 // its journal remembers.
 func TestAMigrationNoLongerBlockedIsNotBlocked(t *testing.T) {
