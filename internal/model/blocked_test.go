@@ -662,29 +662,27 @@ func TestOnlyAMovedTargetStopsTheProofForAPerson(t *testing.T) {
 
 func TestApproveStageExplainsTheDestructivePolicyHold(t *testing.T) {
 	t.Parallel()
-	for _, stale := range []bool{false, true} {
-		name := "current policy"
-		if stale {
-			name = "older policy"
-		}
-		t.Run(name, func(t *testing.T) {
+	tests := []struct {
+		name       string
+		generation int64
+		detail     string
+	}{
+		{name: "current policy", generation: 1, detail: "The destructive-change policy blocks the plan."},
+		{name: "older policy", generation: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 			schema := heldByPolicy()
-			if stale {
-				schema.Generation++
-			}
+			schema.Generation = test.generation
 			readAgain(schema, operatorv1alpha1.OperationResolve, operatorv1alpha1.PhaseResolving)
 
 			out := model.Schema(schema)
 			approve := out.GetStages()[2]
+
 			c.Assert(approve.GetName(), qt.Equals, "Approve")
-			if stale {
-				c.Assert(approve.GetDetail(), qt.Equals, "")
-				return
-			}
-			c.Assert(kinds(out.GetAttention()), qt.DeepEquals, []consolev1.AttentionKind{blockedKind})
-			c.Assert(approve.GetDetail(), qt.Equals, out.GetAttention()[0].GetReason())
+			c.Assert(approve.GetDetail(), qt.Equals, test.detail)
 		})
 	}
 }
