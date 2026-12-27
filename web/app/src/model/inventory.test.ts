@@ -66,7 +66,10 @@ describe("The object inventory", () => {
         matched: 11,
       },
     ])
-    expect(inventoryTotals(inventoryRows(target))).toEqual({ desired: 97, observed: 98 })
+    expect(inventoryTotals(inventoryRows(target))).toEqual({
+      objects: { desired: 97, observed: 98 },
+      features: { desired: 0, observed: 0 },
+    })
     expect(otherFindings(target)).toEqual([])
   })
 
@@ -152,6 +155,46 @@ describe("The object inventory", () => {
     expect(differs(functions)).toBe(true)
   })
 
+  it("joins captured extension and policy findings without inferring coverage", () => {
+    // Inventory and findings from the operator's drift-feature-extension.json and
+    // drift-feature-policy.json, omitting the unchanged built-in kinds.
+    const extension = "ptah.run/pgextension/extension-change"
+    const policy = "ptah.run/pgpolicy/policy-change"
+    const tableState = "ptah.run/pgpolicy/table-state-change"
+    const similar = "feature_changes:ptah.run/pgpolicy/another-policy-change"
+    const target = create(TargetSchema, {
+      inventory: [
+        { kind: extension, desired: 1, observed: 0 },
+        { kind: policy, desired: 1, observed: 0 },
+        { kind: tableState, desired: 1, observed: 1 },
+      ],
+      driftFindings: [
+        { category: `feature_changes:${extension}`, count: 1, severity: "safe" },
+        { category: `feature_access_widened:${policy}`, count: 1, severity: "destructive" },
+        { category: `feature_changes:${policy}`, count: 1, severity: "safe" },
+        { category: similar, count: 1, severity: "warning" },
+      ],
+    })
+
+    const [extensions, policies, tableStates] = inventoryRows(target)
+
+    expect(extensions).toMatchObject({ label: "PostgreSQL extensions", severity: "safe" })
+    expect(policies).toMatchObject({
+      label: "PostgreSQL row security policies",
+      severity: "destructive",
+    })
+    expect(policies.notes).toHaveLength(2)
+    expect(extensions).not.toHaveProperty("onlyDesired")
+    expect(extensions).not.toHaveProperty("onlyObserved")
+    expect([extensions, policies, tableStates].map(differs)).toEqual([true, true, false])
+    expect(profileRows([extensions, policies, tableStates])).toEqual([])
+    expect(inventoryTotals([extensions, policies, tableStates])).toEqual({
+      objects: { desired: 0, observed: 0 },
+      features: { desired: 3, observed: 1 },
+    })
+    expect(otherFindings(target).map(({ category }) => category)).toEqual([similar])
+  })
+
   it("keeps the findings that belong to no kind, in the operator's order", () => {
     const mixed = create(TargetSchema, {
       driftFindings: [
@@ -209,7 +252,7 @@ describe("The object inventory", () => {
 
     const [tables] = inventoryRows(disagreeing)
 
-    expect(tables.matched).toBeUndefined()
+    expect(tables).toHaveProperty("matched", undefined)
     expect(coverage(tables)).toBeUndefined()
     expect(differs(tables)).toBe(true)
   })

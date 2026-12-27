@@ -766,8 +766,8 @@ export const SecretProviderClassObjectSchema: GenMessage<SecretProviderClassObje
 
 /**
  * ObjectCount counts one kind of object on both sides of an observation. The
- * kind is the stem of its drift categories: tables for tables_added and
- * tables_removed.
+ * kind is a drift category stem such as tables or a namespaced feature kind
+ * such as ptah.run/pgextension/extension-change.
  *
  * @generated from message ptah.console.v1.ObjectCount
  */

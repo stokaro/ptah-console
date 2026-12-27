@@ -1834,8 +1834,8 @@ func (x *SecretProviderClassObject) GetObjectName() string {
 }
 
 // ObjectCount counts one kind of object on both sides of an observation. The
-// kind is the stem of its drift categories: tables for tables_added and
-// tables_removed.
+// kind is a drift category stem such as tables or a namespaced feature kind
+// such as ptah.run/pgextension/extension-change.
 type ObjectCount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
