@@ -397,6 +397,14 @@ func schemaWith(conditions ...metav1.Condition) *operatorv1alpha1.PtahSchema {
 	return schema
 }
 
+func recordedSchemaPlan() *operatorv1alpha1.PtahSchema {
+	schema := schemaWith(condition("InSync", metav1.ConditionFalse, "ScopedChanges"),
+		condition("ApprovalRequired", metav1.ConditionFalse, "ApplyDisabled"))
+	schema.Spec.Policy.Apply = operatorv1alpha1.ApplyPolicyNever
+	schema.Status.Plan = &operatorv1alpha1.CurrentPlanStatus{Name: "storefront-plan"}
+	return schema
+}
+
 // Each kind of attention is shown for the state it names and not for the
 // state next to it that looks alike.
 func TestEachSchemaAttentionKindRefusesItsLookAlike(t *testing.T) {
@@ -482,10 +490,20 @@ func TestEachSchemaAttentionKindRefusesItsLookAlike(t *testing.T) {
 			kind:   consolev1.AttentionKind_ATTENTION_KIND_SUSPENDED,
 		},
 		{
-			name: "drift under apply: Never",
+			name:   "drift under apply: Never",
+			schema: recordedSchemaPlan(),
+			kind:   consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+		},
+		{
+			name:   "drift under apply: Never while resolving again",
+			schema: readAgain(recordedSchemaPlan(), operatorv1alpha1.OperationResolve, operatorv1alpha1.PhaseResolving),
+			kind:   consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+		},
+		{
+			name: "drift recorded for a plan the operator removed",
 			schema: schemaWith(condition("InSync", metav1.ConditionFalse, "ScopedChanges"),
 				condition("ApprovalRequired", metav1.ConditionFalse, "ApplyDisabled")),
-			kind: consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+			kind: consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
 		},
 		{
 			name: "drift a plan is waiting to fix",

@@ -322,8 +322,10 @@ not say whose it is. Each namespace's list keeps its newest 100, and the page
 says where it kept fewer than there are, and where the identity may not list
 Events at all. Each
 resource's journal is the operator's own bounded record of its lifecycle:
-significant events only, at most 64 of them, none more than 30 days older
-than the newest. The page says from when the journals it read are complete,
+significant events only, at most 64 of them. The 30-day window relative to
+the newest event keeps an exception for the newest outstanding plan and its
+approval. A plan publication names the earlier plan it replaced when the
+journal records one. The page says from when the journals it read are complete,
 the latest `coveredSince` among them, and how far back the earliest reaches,
 and it promises no period beyond that. A decision the console can list stands
 for the journal's acceptance or acknowledgment entry it led to, so an approval
