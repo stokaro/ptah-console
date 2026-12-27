@@ -431,6 +431,8 @@ message JournalEntry {
   RunFailure failure = 15;
   string acknowledgment = 16;
   string acknowledged_by = 17;
+  // The UID identifying the approval, when the operator recorded it.
+  string approval_uid = 18;
 }
 
 // RunFailure is where a migration run stopped. It carries no engine message:

@@ -115,7 +115,8 @@ function fromJournal(
   resource: ResourceView,
   entry: JournalEntry,
   index: number,
-  decided: Set<string>
+  approvalUids: Set<string>,
+  acknowledged: Set<string>
 ) {
   const at = date(entry.at)
   if (!at) {
@@ -141,7 +142,7 @@ function fromJournal(
         details: [...plan, plural(entry.statements, "statement")],
       }
     case "ApprovalAccepted":
-      if (decided.has(`${resource.namespace}/${entry.approval}`)) {
+      if (entry.approvalUid && approvalUids.has(entry.approvalUid)) {
         return undefined
       }
       return {
@@ -150,7 +151,11 @@ function fromJournal(
         tone: "ok" as Tone,
         title: entry.approver ? `Approval by ${entry.approver} accepted` : "Approval accepted",
         who: entry.approver || undefined,
-        details: [...plan, `Approval ${entry.approval}`],
+        details: [
+          ...plan,
+          ...(entry.approval ? [`Approval ${entry.approval}`] : []),
+          ...(entry.approvalUid ? [] : ["Approval identity was not recorded."]),
+        ],
       }
     case "ApplyFinished":
       return {
@@ -196,7 +201,7 @@ function fromJournal(
       }
     }
     case "RunAcknowledged":
-      if (decided.has(`${resource.namespace}/${entry.acknowledgment}`)) {
+      if (acknowledged.has(`${resource.namespace}/${entry.acknowledgment}`)) {
         return undefined
       }
       return {
@@ -301,24 +306,28 @@ export function activity(
   decisions: Decision[],
   events: ObjectEvent[] = []
 ): ActivityEntry[] {
-  const decided = new Set(
-    decisions.filter((d) => d.ref).map((d) => `${d.ref!.namespace}/${d.ref!.name}`)
-  )
   const entries: ActivityEntry[] = []
+  const approvalUids = new Set<string>()
+  const acknowledged = new Set<string>()
+  for (const decision of decisions) {
+    const read = fromDecision(decision)
+    if (read && decision.ref) {
+      entries.push(read)
+      if (read.type === "acknowledgment") {
+        acknowledged.add(`${decision.ref.namespace}/${decision.ref.name}`)
+      } else if (decision.ref.uid) {
+        approvalUids.add(decision.ref.uid)
+      }
+    }
+  }
   for (const resource of resources) {
     const journal = resource.schema?.journal ?? resource.migration?.journal
     journal?.entries.forEach((entry, index) => {
-      const read = fromJournal(resource, entry, index, decided)
+      const read = fromJournal(resource, entry, index, approvalUids, acknowledged)
       if (read) {
         entries.push(read)
       }
     })
-  }
-  for (const decision of decisions) {
-    const read = fromDecision(decision)
-    if (read) {
-      entries.push(read)
-    }
   }
   events.forEach((event, index) => {
     const read = fromEvent(event, index)
