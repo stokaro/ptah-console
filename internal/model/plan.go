@@ -14,16 +14,43 @@ func SchemaPlan(read planread.Plan, selection consolev1.PlanSelection) *consolev
 	out.UnrecordedPrivilegeChanges = read.UnrecordedPrivilegeChanges
 	out.CompletedAt = timestamp(read.CompletedAt)
 	out.SqlAccess = consolev1.SqlAccess_SQL_ACCESS_AVAILABLE
-	for i, statement := range read.Statements {
+	addPlanStatements(out, read.Statements, read.Chunks)
+	return out
+}
+
+// SchemaPlanForDisplay carries only the fields the operator's display reader
+// returns. The response has no approval identity or raw plan document.
+func SchemaPlanForDisplay(read planread.DisplayPlan, selection consolev1.PlanSelection) *consolev1.SchemaPlan {
+	out := &consolev1.SchemaPlan{
+		Namespace:                  read.Namespace,
+		Schema:                     read.Schema,
+		Selection:                  selection,
+		Name:                       read.PlanName,
+		Fingerprint:                read.Fingerprint,
+		ContentDigest:              read.ContentDigest,
+		Dialect:                    read.Dialect,
+		Destructive:                read.Destructive,
+		PrivilegeChanges:           read.PrivilegeChanges,
+		UnrecordedPrivilegeChanges: read.UnrecordedPrivilegeChanges,
+		CreatedAt:                  timestamp(&read.CreatedAt),
+		CompletedAt:                timestamp(read.CompletedAt),
+		SqlAccess:                  consolev1.SqlAccess_SQL_ACCESS_DISPLAY_ONLY,
+		UnreadFields:               read.UnreadFields,
+	}
+	addPlanStatements(out, read.Statements, read.Chunks)
+	return out
+}
+
+func addPlanStatements(out *consolev1.SchemaPlan, statements []planread.Statement, chunks []planread.Chunk) {
+	for i, statement := range statements {
 		out.Statements = append(out.Statements, &consolev1.Statement{
 			Index: int32(i), Sql: statement.SQL, Severity: statement.Severity, Reason: statement.Reason,
 		})
 	}
 	out.Chunks = nil
-	for _, chunk := range read.Chunks {
+	for _, chunk := range chunks {
 		out.Chunks = append(out.Chunks, &consolev1.PlanChunk{Name: chunk.Name, Index: chunk.Index, Size: chunk.Size, Digest: chunk.Digest})
 	}
-	return out
 }
 
 // SchemaPlanManifest is what the plan object says about itself, without SQL.

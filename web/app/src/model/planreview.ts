@@ -42,6 +42,14 @@ export function integrity(plan: SchemaPlan): { tone: Tone; title: string; lines:
           `Content ${shortDigest(plan.contentDigest, 8)}`,
         ],
       }
+    case SqlAccess.DISPLAY_ONLY:
+      return {
+        tone: "warn",
+        title: "Stored content checked, plan partly read",
+        lines: [
+          "The stored bytes passed integrity checks. Some plan fields require a newer console.",
+        ],
+      }
     case SqlAccess.NOT_GRANTED:
       return {
         tone: "off",
@@ -151,6 +159,13 @@ export function planReadCheck(input: {
   }
   if (input.plan.$typeName === "ptah.console.v1.MigrationPlan") {
     return { tone: "ok", label: "The console read this plan's steps", note: "" }
+  }
+  if (input.plan.unreadFields.length > 0 || input.plan.sqlAccess === SqlAccess.DISPLAY_ONLY) {
+    return {
+      tone: "bad",
+      label: "The console could not read every field in this plan",
+      note: "Use a console that can read the entire plan to review and approve it.",
+    }
   }
   switch (input.plan.sqlAccess) {
     case SqlAccess.AVAILABLE:

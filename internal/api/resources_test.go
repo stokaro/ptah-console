@@ -50,11 +50,11 @@ func schemaService(t *testing.T, reader client.Client) (consolev1connect.SchemaS
 }
 
 // The console answers every stored state the operator's own reader answers,
-// through its API: SQL only for a plan that held every check, a reason and no
-// SQL for one that did not.
+// through its API, including the display-only case with unread field paths.
+// A plan that fails integrity or uses an unsupported format gets no SQL.
 func TestGetSchemaPlanAnswersTheReadersCases(t *testing.T) {
 	t.Parallel()
-	for _, test := range planreadtest.Cases(t) {
+	for _, test := range planreadtest.DisplayCases(t) {
 		t.Run(test.Name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
@@ -72,10 +72,13 @@ func TestGetSchemaPlanAnswersTheReadersCases(t *testing.T) {
 // outcome is what a caller of GetSchemaPlan sees: the code it got, whether
 // SQL came back, and the SQL and plan name when it did.
 type outcome struct {
-	Code       connect.Code
-	Access     consolev1.SqlAccess
-	PlanName   string
-	Statements []string
+	Code               connect.Code
+	Access             consolev1.SqlAccess
+	PlanName           string
+	Statements         []string
+	UnreadFields       []string
+	DisplayHasIdentity bool
+	DisplayProblem     string
 }
 
 func observe(response *consolev1.GetSchemaPlanResponse, err error) outcome {
@@ -83,9 +86,13 @@ func observe(response *consolev1.GetSchemaPlanResponse, err error) outcome {
 		return outcome{Code: connect.CodeOf(err)}
 	}
 	plan := response.GetPlan()
-	seen := outcome{Access: plan.GetSqlAccess(), Statements: sqlOf(plan)}
-	if seen.Access == consolev1.SqlAccess_SQL_ACCESS_AVAILABLE {
+	seen := outcome{Access: plan.GetSqlAccess(), Statements: sqlOf(plan), UnreadFields: plan.GetUnreadFields()}
+	if seen.Access == consolev1.SqlAccess_SQL_ACCESS_AVAILABLE || seen.Access == consolev1.SqlAccess_SQL_ACCESS_DISPLAY_ONLY {
 		seen.PlanName = plan.GetName()
+	}
+	if seen.Access == consolev1.SqlAccess_SQL_ACCESS_DISPLAY_ONLY {
+		seen.DisplayHasIdentity = plan.GetUid() != "" || plan.GetSchemaUid() != ""
+		seen.DisplayProblem = plan.GetSqlProblem()
 	}
 	return seen
 }
@@ -93,6 +100,8 @@ func observe(response *consolev1.GetSchemaPlanResponse, err error) outcome {
 // expectation is what the API owes for each answer the reader gives.
 func expectation(want planreadtest.Want) outcome {
 	switch {
+	case len(want.UnreadFields) > 0:
+		return outcome{Access: consolev1.SqlAccess_SQL_ACCESS_DISPLAY_ONLY, PlanName: want.PlanName, Statements: want.Statements, UnreadFields: want.UnreadFields}
 	case want.Err == nil:
 		return outcome{Access: consolev1.SqlAccess_SQL_ACCESS_AVAILABLE, PlanName: want.PlanName, Statements: want.Statements}
 	case errors.Is(want.Err, planread.ErrIntegrity):
