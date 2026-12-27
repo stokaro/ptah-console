@@ -28,6 +28,7 @@ const (
 	renewInterval  = 2 * time.Second
 	ownerTimeout   = 2 * time.Second
 	ownerHeader    = "Ptah-Channel-Owner"
+	requestHeader  = "Ptah-Agent-Request"
 	peerFrameLimit = int(planread.MaxPlanBytes) + 1<<20
 )
 
@@ -224,6 +225,7 @@ func (p *Peers) relayAgent(hub *Hub) http.Handler {
 		}
 		controller := http.NewResponseController(w)
 		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set(requestHeader, pending.ID)
 		w.WriteHeader(http.StatusOK)
 		if err := controller.Flush(); err != nil {
 			return
@@ -279,14 +281,16 @@ func (p *Peers) forward(ctx context.Context, active owner, connection string, in
 	}
 	if response.StatusCode != http.StatusOK {
 		_ = response.Body.Close()
-		if response.StatusCode == http.StatusBadGateway {
+		switch response.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusServiceUnavailable:
+			return nil, ErrNotConnected
+		default:
 			return nil, ErrLost
 		}
-		return nil, ErrNotConnected
 	}
 	out := make(chan *agentv1.Result)
 	go readResults(ctx, response.Body, out)
-	return &Pending{Results: out}, nil
+	return &Pending{ID: response.Header.Get(requestHeader), Results: out}, nil
 }
 
 func readResults(ctx context.Context, reader io.ReadCloser, out chan<- *agentv1.Result) {

@@ -12,8 +12,9 @@ A Helm chart in this repository, [charts/ptah-console](../../charts/ptah-console
 installs the console in a namespace of its own, never the operator's. It
 renders:
 
-- one Deployment with one replica and the Recreate strategy; more replicas are
-  refused, because sessions live in memory;
+- a Deployment that defaults to one replica with the Recreate strategy. Install
+  [shared PostgreSQL state](../hosted/replicas.md) to use multiple replicas
+  with rolling updates;
 - a Service, and optionally an Ingress or an HTTPRoute;
 - a ServiceAccount, the exact impersonation ClusterRole and its binding;
 - RoleBindings from each account's Kubernetes username to Ptah roles in the

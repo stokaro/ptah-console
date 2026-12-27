@@ -1,7 +1,7 @@
-# What a release of the console is: the binary for every supported client
-# platform with the web app in it, the multi-architecture image the chart
-# runs, the agent's image for the clusters a hosted console reaches through
-# it, the checksums and an SBOM for each archive. The chart and the
+# What a release of the console is: the console and connector binaries for
+# every supported platform, the multi-architecture image with both binaries,
+# the agent's image for the clusters a hosted console reaches through it,
+# the checksums and an SBOM for each archive. The chart and the
 # provenance attestations are made by .github/workflows/release.yml around
 # this, so one workflow says what a release publishes.
 #
@@ -14,7 +14,7 @@ project_name: ptah-console
 
 before:
   hooks:
-    # The web app goes into every binary through the with_frontend tag.
+    # The console embeds the web app through the with_frontend tag.
     - make web-build
 
 builds:

@@ -5,12 +5,15 @@ Every change goes through the chart's values and the passwords Secret; the
 running console cannot add an account, change its own grants or edit the
 list of usernames it may impersonate.
 
-A rollout restarts the one replica and signs everyone out. That is also what
-makes a changed Secret take effect:
+For the default in-memory installation, a rollout signs everyone out and
+loads changed Secrets:
 
 ```sh
 kubectl -n ptah-console rollout restart deployment/console-ptah-console
 ```
+
+For [shared state](replicas.md), advance `state.generation` and upgrade the
+release whenever a configuration, password or key changes.
 
 ## Add an account
 

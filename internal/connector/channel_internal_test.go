@@ -1,5 +1,8 @@
 package connector
 
+// White-box testing required: the public dialer sends only valid invitations.
+// The tests submit expired and replayed invitations to the receiver.
+
 import (
 	"io"
 	"net"
@@ -41,6 +44,24 @@ func TestAnExpiredInvitationCannotOpenAStream(t *testing.T) {
 	writeInvitation(t, opens, streamInvitation(id, opens.StreamID(), time.Now().Add(-time.Second)))
 	_, err := readInvitation(accepts, id)
 	c.Assert(err, qt.ErrorMatches, "connector: invalid invitation expiry")
+}
+
+func TestTheStreamLimitIncludesStreamsWaitingForTheirPeerToClose(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	link := testLink(t)
+	active := &channel{session: link.client}
+	streams := make([]*yamux.Stream, 0, maxStreams)
+	for range maxStreams {
+		stream, err := active.openStream(t.Context())
+		c.Assert(err, qt.IsNil)
+		streams = append(streams, stream)
+		_, err = link.server.AcceptStreamWithContext(t.Context())
+		c.Assert(err, qt.IsNil)
+	}
+	c.Assert(streams[0].Close(), qt.IsNil)
+	_, err := active.openStream(t.Context())
+	c.Assert(err, qt.ErrorMatches, "connector: all streams are in use")
 }
 
 type testMux struct {

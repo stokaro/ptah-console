@@ -323,3 +323,35 @@ func TestAnActivationThatStoppedPartWayResumes(t *testing.T) {
 	_, err = enrollment.Activate(t.Context(), r.admin, plane.Admin, r.self.Namespace, "prod-ap-3", now, 90*24*time.Hour)
 	c.Assert(err, qt.ErrorIs, enrollment.ErrNameTaken)
 }
+
+func TestActivationRequiresALivePendingChannelUnlessAlreadyActivated(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	r := newRegistry(t)
+	now := time.Now().Truncate(time.Second)
+	pending := r.connected(t, "crashed-owner", now)
+	missing := func(_ context.Context, uid string) (bool, error) {
+		c.Assert(uid, qt.Equals, pending.Spec.ConnectionUID)
+		return false, nil
+	}
+	_, err := enrollment.ActivateWithConnectionCheck(t.Context(), r.admin, plane.Admin,
+		r.self.Namespace, pending.Name, now, 90*24*time.Hour, missing)
+	c.Assert(err, qt.ErrorIs, enrollment.ErrAgentNotConnected)
+	active := entryOf(pending, pending.Spec.ConnectionUID)
+	c.Assert(apierrors.IsNotFound(plane.Admin.Get(t.Context(), client.ObjectKeyFromObject(active), &consolev1alpha1.ConsoleCluster{})), qt.IsTrue)
+
+	c.Assert(r.admin.Create(t.Context(), active), qt.IsNil)
+	active.Status.Channel = &consolev1alpha1.ChannelStatus{
+		Generation: 1,
+		Credentials: []consolev1alpha1.ChannelCredential{{
+			Verifier: pending.Status.Completion.CredentialVerifier, IssuedAt: metav1.NewTime(now),
+			NotAfter: metav1.NewTime(now.Add(90 * 24 * time.Hour)),
+		}},
+	}
+	c.Assert(plane.Admin.Status().Update(t.Context(), active), qt.IsNil)
+	entry, err := enrollment.ActivateWithConnectionCheck(t.Context(), r.admin, plane.Admin,
+		r.self.Namespace, pending.Name, now, 90*24*time.Hour, missing)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entry.UID, qt.Equals, active.UID)
+	c.Assert(apierrors.IsNotFound(plane.Admin.Get(t.Context(), client.ObjectKeyFromObject(pending), &consolev1alpha1.ConsoleClusterEnrollment{})), qt.IsTrue)
+}

@@ -167,7 +167,7 @@ func TestConnectorRelayCarriesNativeTLSAndClosesWhenFenced(t *testing.T) {
 	t.Cleanup(releaseReplacement)
 	c.Assert(native.SetReadDeadline(time.Now().Add(5*time.Second)), qt.IsNil)
 	_, err = reader.ReadByte()
-	c.Assert(err, qt.Equals, io.EOF)
+	c.Assert(err, qt.ErrorIs, io.EOF)
 }
 
 func relayDatabase(t *testing.T) (*sql.DB, string) {
