@@ -36,12 +36,18 @@ tls:
 hashes are described in [Hosted accounts](../../docs/hosted/accounts.md), and
 the server in [Serving a hosted console](../../docs/hosted/serve.md).
 
+For OpenID Connect, see [OIDC sign-in](../../docs/hosted/oidc.md). Use
+[shared PostgreSQL state](../../docs/hosted/replicas.md) for multiple
+replicas. The [federation](../../docs/hosted/federation.md) and
+[action audit](../../docs/hosted/audit.md) guides cover SCIM, policy and
+external audit history.
+
 ## What it renders
 
-- One Deployment, one replica, the `Recreate` strategy. More replicas are
-  refused, because sessions live in the replica's memory. The Pod runs as a
-  non-root user with a read-only root filesystem, every capability dropped and
-  the `RuntimeDefault` seccomp profile.
+- A Deployment with one replica and the `Recreate` strategy by default.
+  Configuring shared PostgreSQL state enables rolling updates and multiple
+  replicas. The Pod runs as a non-root user with a read-only root filesystem,
+  every capability dropped and the `RuntimeDefault` seccomp profile.
 - A Service, and when enabled an Ingress, an HTTPRoute and an example
   NetworkPolicy.
 - A ConfigMap with the configuration. The passwords and the TLS certificate
@@ -82,15 +88,20 @@ kubectl apply --server-side -f charts/ptah-console/crds/
 
 ## What it refuses
 
-An empty account list, a namespace or role that is not one of the known
-names, an account ID or login that starts with `system:`, the same ID or
-login twice, `cluster-admin`, `admin`, `edit` or a `system:` role as the
-approver role, more than one replica, a public URL that is not the `https`
-root of a host, anything but exactly one TLS choice, and `trustedProxies`
-without an enabled NetworkPolicy whose `ingressFrom` names the proxies.
+The chart requires accounts for password and delegated OIDC sign-in. It
+rejects unknown namespaces and roles, account IDs and logins beginning with
+`system:`, duplicate IDs and logins, and `cluster-admin`, `admin`, `edit` or
+a `system:` role as the approver role. Multiple replicas require shared
+state. The public URL must be an `https` host root, and the chart requires
+exactly one TLS termination choice. `trustedProxies` requires an enabled
+NetworkPolicy whose `ingressFrom` names the proxies.
 
-A changed password takes effect when the Pod restarts:
+For the in-memory installation, a changed password takes effect when the
+Pod restarts:
 
 ```sh
 kubectl -n ptah-console rollout restart deployment/console-ptah-console
 ```
+
+For shared sessions, advance `state.generation` and upgrade the Helm release
+after a password or configuration change.
