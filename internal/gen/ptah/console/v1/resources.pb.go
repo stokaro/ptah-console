@@ -330,6 +330,8 @@ const (
 	SqlAccess_SQL_ACCESS_INTEGRITY_FAILED SqlAccess = 3
 	// The plan was written under a contract or format this console does not read.
 	SqlAccess_SQL_ACCESS_UNSUPPORTED SqlAccess = 4
+	// The known statements are shown with their unread fields. Approval requires a full read.
+	SqlAccess_SQL_ACCESS_DISPLAY_ONLY SqlAccess = 5
 )
 
 // Enum value maps for SqlAccess.
@@ -340,6 +342,7 @@ var (
 		2: "SQL_ACCESS_NOT_GRANTED",
 		3: "SQL_ACCESS_INTEGRITY_FAILED",
 		4: "SQL_ACCESS_UNSUPPORTED",
+		5: "SQL_ACCESS_DISPLAY_ONLY",
 	}
 	SqlAccess_value = map[string]int32{
 		"SQL_ACCESS_UNSPECIFIED":      0,
@@ -347,6 +350,7 @@ var (
 		"SQL_ACCESS_NOT_GRANTED":      2,
 		"SQL_ACCESS_INTEGRITY_FAILED": 3,
 		"SQL_ACCESS_UNSUPPORTED":      4,
+		"SQL_ACCESS_DISPLAY_ONLY":     5,
 	}
 )
 
@@ -3236,8 +3240,10 @@ type SchemaPlan struct {
 	SqlAccess                  SqlAccess              `protobuf:"varint,24,opt,name=sql_access,json=sqlAccess,proto3,enum=ptah.console.v1.SqlAccess" json:"sql_access,omitempty"`
 	SqlProblem                 string                 `protobuf:"bytes,25,opt,name=sql_problem,json=sqlProblem,proto3" json:"sql_problem,omitempty"`
 	Source                     *PlanSource            `protobuf:"bytes,26,opt,name=source,proto3" json:"source,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// Field paths the console could not read, with no field values.
+	UnreadFields  []string `protobuf:"bytes,27,rep,name=unread_fields,json=unreadFields,proto3" json:"unread_fields,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SchemaPlan) Reset() {
@@ -3448,6 +3454,13 @@ func (x *SchemaPlan) GetSqlProblem() string {
 func (x *SchemaPlan) GetSource() *PlanSource {
 	if x != nil {
 		return x.Source
+	}
+	return nil
+}
+
+func (x *SchemaPlan) GetUnreadFields() []string {
+	if x != nil {
+		return x.UnreadFields
 	}
 	return nil
 }
@@ -5092,7 +5105,7 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05index\x18\x02 \x01(\x05R\x05index\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x05R\x04size\x12\x16\n" +
-	"\x06digest\x18\x04 \x01(\tR\x06digest\"\xe4\b\n" +
+	"\x06digest\x18\x04 \x01(\tR\x06digest\"\x89\t\n" +
 	"\n" +
 	"SchemaPlan\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x16\n" +
@@ -5127,7 +5140,8 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"sql_access\x18\x18 \x01(\x0e2\x1a.ptah.console.v1.SqlAccessR\tsqlAccess\x12\x1f\n" +
 	"\vsql_problem\x18\x19 \x01(\tR\n" +
 	"sqlProblem\x123\n" +
-	"\x06source\x18\x1a \x01(\v2\x1b.ptah.console.v1.PlanSourceR\x06source\"\x8a\x01\n" +
+	"\x06source\x18\x1a \x01(\v2\x1b.ptah.console.v1.PlanSourceR\x06source\x12#\n" +
+	"\runread_fields\x18\x1b \x03(\tR\funreadFields\"\x8a\x01\n" +
 	"\x14GetSchemaPlanRequest\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x16\n" +
 	"\x06schema\x18\x02 \x01(\tR\x06schema\x12<\n" +
@@ -5299,13 +5313,14 @@ const file_ptah_console_v1_resources_proto_rawDesc = "" +
 	"\x16SOURCE_KIND_CONFIG_MAP\x10\x02\x12\x13\n" +
 	"\x0fSOURCE_KIND_GIT\x10\x03\x12\x15\n" +
 	"\x11SOURCE_KIND_HTTPS\x10\x04\x12\x12\n" +
-	"\x0eSOURCE_KIND_S3\x10\x05*\x9a\x01\n" +
+	"\x0eSOURCE_KIND_S3\x10\x05*\xb7\x01\n" +
 	"\tSqlAccess\x12\x1a\n" +
 	"\x16SQL_ACCESS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14SQL_ACCESS_AVAILABLE\x10\x01\x12\x1a\n" +
 	"\x16SQL_ACCESS_NOT_GRANTED\x10\x02\x12\x1f\n" +
 	"\x1bSQL_ACCESS_INTEGRITY_FAILED\x10\x03\x12\x1a\n" +
-	"\x16SQL_ACCESS_UNSUPPORTED\x10\x04*g\n" +
+	"\x16SQL_ACCESS_UNSUPPORTED\x10\x04\x12\x1b\n" +
+	"\x17SQL_ACCESS_DISPLAY_ONLY\x10\x05*g\n" +
 	"\rPlanSelection\x12\x1e\n" +
 	"\x1aPLAN_SELECTION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16PLAN_SELECTION_CURRENT\x10\x01\x12\x1a\n" +

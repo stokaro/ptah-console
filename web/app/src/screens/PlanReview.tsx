@@ -215,8 +215,30 @@ export function PlanReview() {
   )
 }
 
+export function UnreadPlanFields({ plan }: { plan: SchemaPlan }) {
+  if (plan.unreadFields.length === 0) {
+    return null
+  }
+  return (
+    <div role="note" className="text-sm text-fg2">
+      <p>
+        The console can show these statements, but unread fields can change what they do. Approval
+        requires a full plan read.
+      </p>
+      <ul>
+        {plan.unreadFields.map((field) => (
+          <li key={field}>
+            <code>{field}</code>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function SchemaSql({ plan }: { plan: SchemaPlan }) {
-  if (plan.sqlAccess !== SqlAccess.AVAILABLE) {
+  const displayOnly = plan.sqlAccess === SqlAccess.DISPLAY_ONLY
+  if (plan.sqlAccess !== SqlAccess.AVAILABLE && !displayOnly) {
     return (
       <Card title="Exact SQL">
         <span className="text-sm text-fg2">{plan.sqlProblem || "The SQL is not shown."}</span>
@@ -224,7 +246,8 @@ function SchemaSql({ plan }: { plan: SchemaPlan }) {
     )
   }
   return (
-    <Card title="Exact SQL · plain text">
+    <Card title={displayOnly ? "SQL from readable fields" : "Exact SQL · plain text"}>
+      <UnreadPlanFields plan={plan} />
       <SqlView
         lines={plan.statements.map((statement, index) => {
           const tag = statementTag(statement)
