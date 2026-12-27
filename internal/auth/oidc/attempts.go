@@ -1,13 +1,13 @@
 package oidc
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"sync"
 	"time"
-
-	"golang.org/x/oauth2"
 )
 
 // Bounds on the sign-ins in flight.
@@ -35,6 +35,12 @@ type attempt struct {
 	nonce    string
 	verifier string
 	started  time.Time
+	previous [sha256.Size]byte
+}
+
+type attemptStore interface {
+	save(context.Context, string, attempt) error
+	take(context.Context, string) (attempt, error)
 }
 
 // attempts holds the sign-ins in flight, each under its state, each used
@@ -50,30 +56,21 @@ func newAttempts(now func() time.Time) *attempts {
 	return &attempts{now: now, byState: make(map[string]attempt)}
 }
 
-// begin keeps a new attempt and returns its state, nonce and PKCE verifier.
-func (a *attempts) begin() (state string, kept attempt, err error) {
-	state, err = random()
-	if err != nil {
-		return "", attempt{}, err
-	}
-	nonce, err := random()
-	if err != nil {
-		return "", attempt{}, err
-	}
-	kept = attempt{nonce: nonce, verifier: oauth2.GenerateVerifier(), started: a.now()}
+// save keeps an attempt until its callback or expiry.
+func (a *attempts) save(_ context.Context, state string, kept attempt) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sweepLocked()
 	if len(a.byState) >= MaxAttempts {
-		return "", attempt{}, ErrTooManyAttempts
+		return ErrTooManyAttempts
 	}
 	a.byState[state] = kept
-	return state, kept, nil
+	return nil
 }
 
 // take returns the attempt under state and forgets it, so a callback that
 // comes twice finishes once.
-func (a *attempts) take(state string) (attempt, error) {
+func (a *attempts) take(_ context.Context, state string) (attempt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	kept, ok := a.byState[state]

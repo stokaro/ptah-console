@@ -4,18 +4,24 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"k8s.io/client-go/rest"
 
 	"github.com/stokaro/ptah-console/internal/auth/oidc/oidctest"
+	"github.com/stokaro/ptah-console/internal/auth/session"
 	"github.com/stokaro/ptah-console/internal/hosted"
 )
 
@@ -43,22 +49,34 @@ func indent(text, prefix string) string {
 // Kubernetes identity points nowhere, so the API server never answers.
 func startOIDC(t *testing.T, issuer *oidctest.Provider) *console {
 	t.Helper()
+	return startOIDCConfig(t, oidcConfiguration(issuer))
+}
+
+func startOIDCConfig(t *testing.T, config string) *console {
+	t.Helper()
+	return startConfiguredOIDC(t, config, hosted.Options{})
+}
+
+func startConfiguredOIDC(t *testing.T, config string, options hosted.Options) *console {
+	t.Helper()
 	c := qt.New(t)
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "configuration.yaml")
-	c.Assert(os.WriteFile(configPath, []byte(oidcConfiguration(issuer)), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(configPath, []byte(config), 0o600), qt.IsNil)
 	served := &console{roots: x509.NewCertPool(), certFile: filepath.Join(dir, "tls.crt"), keyFile: filepath.Join(dir, "tls.key")}
 	served.roots.AddCert(certificate(t, served.certFile, served.keyFile, 1))
 	listening := make(chan net.Addr, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	options.ConfigPath, options.Listen = configPath, "127.0.0.1:0"
+	options.TLSCertFile, options.TLSKeyFile = served.certFile, served.keyFile
+	options.Assets = assets
+	options.Listening = func(addr net.Addr) { listening <- addr }
+	if options.Kube == nil {
+		options.Kube = &rest.Config{Host: "https://127.0.0.1:1"}
+	}
 	go func() {
-		done <- hosted.Run(ctx, hosted.Options{
-			ConfigPath: configPath, Listen: "127.0.0.1:0",
-			TLSCertFile: served.certFile, TLSKeyFile: served.keyFile,
-			Kube: &rest.Config{Host: "https://127.0.0.1:1"}, Assets: assets,
-			Listening: func(addr net.Addr) { listening <- addr },
-		})
+		done <- hosted.Run(ctx, options)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -71,6 +89,208 @@ func startOIDC(t *testing.T, issuer *oidctest.Provider) *console {
 		c.Fatalf("the console did not start: %v", err)
 	}
 	return served
+}
+
+func TestDelegatedOIDCRequiresTheBoundSubject(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	issuer := newIssuer(t)
+	config := oidcConfiguration(issuer) + `  delegated: true
+  accountBindings:
+    - issuer: ` + issuer.URL() + `
+      subject: subject-alex
+      accountID: alex
+accounts:
+  - id: alex
+    login: alex@example.test
+`
+	served := startOIDCConfig(t, config)
+	info := served.call(t, "InfoService/GetInfo", "{}")
+	c.Assert(info.body["signIn"], qt.Equals, "SIGN_IN_OIDC_DELEGATED")
+	password := served.call(t, "SessionService/Login", login("alex@example.test", "password"))
+	c.Assert(password.code, qt.Equals, "unimplemented")
+
+	for _, row := range []struct {
+		subject string
+		want    string
+		signed  bool
+	}{
+		{subject: "subject-Alex", want: "/login?error=unmapped"},
+		{subject: "subject-alex", want: "/", signed: true},
+	} {
+		t.Run(row.subject, func(t *testing.T) {
+			c := qt.New(t)
+			started := served.visit(t, "/auth/oidc/login")
+			back, err := issuer.Approve(started.Header.Get("Location"), oidctest.Person{
+				Subject: row.subject, Email: "alex@example.test", Name: "Alex",
+			})
+			c.Assert(err, qt.IsNil)
+			finished := served.visit(t, pathOf(t, back), started.Cookies()...)
+			c.Assert(finished.StatusCode, qt.Equals, http.StatusSeeOther)
+			c.Assert(finished.Header.Get("Location"), qt.Equals, row.want)
+			got := cookieNamed(finished.Cookies(), session.HostedCookieName)
+			c.Assert(got != nil, qt.Equals, row.signed)
+		})
+	}
+}
+
+func TestDelegatedProvidersKeepTheirAttemptsAndBindingsSeparate(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	primary, partner := newIssuer(t), newIssuer(t)
+	config := oidcConfiguration(primary) + `  delegated: true
+  accountBindings:
+    - issuer: ` + partner.URL() + `
+      subject: alex
+      accountID: alex
+  providers:
+    - id: partner
+      issuerURL: ` + partner.URL() + `
+      clientID: ptah-console
+      displayName: Partner SSO
+      issuerCA: |
+` + indent(partner.CA(), "        ") + `accounts:
+  - id: alex
+    login: alex@example.test
+`
+	served := startOIDCConfig(t, config)
+	info := served.call(t, "InfoService/GetInfo", "{}")
+	c.Assert(info.body["signInProviders"], qt.DeepEquals, []any{
+		map[string]any{"name": "Example SSO", "loginPath": "/auth/oidc/login"},
+		map[string]any{"name": "Partner SSO", "loginPath": "/auth/oidc/login/partner"},
+	})
+	began := served.visit(t, "/auth/oidc/login/partner")
+	c.Assert(mustQueryValue(t, began.Header.Get("Location"), "redirect_uri"),
+		qt.Equals, "https://console.example.test/auth/oidc/callback/partner")
+	back, err := partner.Approve(began.Header.Get("Location"), oidctest.Person{Subject: "alex"})
+	c.Assert(err, qt.IsNil)
+	correct := pathOf(t, back)
+	wrong := strings.Replace(correct, "/callback/partner?", "/callback?", 1)
+	refused := served.visit(t, wrong, began.Cookies()...)
+	c.Assert(refused.Header.Get("Location"), qt.Equals, "/login?error=state")
+	accepted := served.visit(t, correct, began.Cookies()...)
+	c.Assert(accepted.Header.Get("Location"), qt.Equals, "/")
+
+	began = served.visit(t, "/auth/oidc/login")
+	back, err = primary.Approve(began.Header.Get("Location"), oidctest.Person{Subject: "alex"})
+	c.Assert(err, qt.IsNil)
+	refused = served.visit(t, pathOf(t, back), began.Cookies()...)
+	c.Assert(refused.Header.Get("Location"), qt.Equals, "/login?error=unmapped")
+}
+
+func TestNativeSignInUsesOnlyItsTargetAPIAndAudience(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	primary := newIssuer(t)
+	target, err := oidctest.New("ptah-production")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(target.Server.Close)
+	kube, caBundle, reviews := nativeAPI(t)
+	config := oidcConfiguration(primary) + `nativeTargets:
+  - id: production
+    displayName: Production
+    apiServer: ` + kube.URL + `
+    serverName: example.com
+    caBundle: |
+` + indent(string(caBundle), "      ") + `    provider:
+      issuerURL: ` + target.URL() + `
+      clientID: ptah-production
+      issuerCA: |
+` + indent(target.CA(), "        ")
+	served := startOIDCConfig(t, config)
+	finish := func() *http.Response {
+		t.Helper()
+		began := served.visit(t, "/auth/oidc/login/target/production")
+		c.Assert(mustQueryValue(t, began.Header.Get("Location"), "client_id"), qt.Equals, "ptah-production")
+		back, err := target.Approve(began.Header.Get("Location"), oidctest.Person{Subject: "alex"})
+		c.Assert(err, qt.IsNil)
+		return served.visit(t, pathOf(t, back), began.Cookies()...)
+	}
+
+	target.Audience = "ptah-console"
+	c.Assert(finish().Header.Get("Location"), qt.Equals, "/login?error=token")
+	c.Assert(reviews.Load(), qt.Equals, int32(0))
+	target.Audience = "ptah-production"
+	signedIn := finish()
+	c.Assert(signedIn.Header.Get("Location"), qt.Equals, "/")
+	c.Assert(reviews.Load(), qt.Equals, int32(1))
+	current := served.call(t, "SessionService/GetSession", "{}", signedIn.Cookies()...)
+	c.Assert(current.status, qt.Equals, http.StatusOK)
+	c.Assert(current.body["context"], qt.Equals, "native:production")
+	c.Assert(current.body["kubernetesUsername"], qt.Equals, "oidc:prod-alex")
+}
+
+func TestSharedNativeSignInAndRevocationAcrossReplicas(t *testing.T) {
+	t.Parallel()
+	path := sharedDatabase(t)
+	c := qt.New(t)
+	issuer := newIssuer(t)
+	kube, caBundle, _ := nativeAPI(t)
+	key := filepath.Join(t.TempDir(), "key")
+	c.Assert(os.WriteFile(key, []byte(strings.Repeat("ab", 32)), 0o600), qt.IsNil)
+	options := hosted.Options{
+		SessionDatabaseFile: path, SessionKeyFile: key, SessionGeneration: 1,
+		Kube: &rest.Config{Host: kube.URL, TLSClientConfig: rest.TLSClientConfig{CAData: caBundle}},
+	}
+	installation := "native-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	config := strings.Replace(oidcConfiguration(issuer), "installationID: test", "installationID: "+installation, 1)
+	first, second := startConfiguredOIDC(t, config, options), startConfiguredOIDC(t, config, options)
+	began := first.visit(t, "/auth/oidc/login")
+	back, err := issuer.Approve(began.Header.Get("Location"), oidctest.Person{Subject: "alex", Name: "Alex Morgan"})
+	c.Assert(err, qt.IsNil)
+	callback := pathOf(t, back)
+	signedIn := second.visit(t, callback, began.Cookies()...)
+	c.Assert(signedIn.Header.Get("Location"), qt.Equals, "/")
+	c.Assert(first.visit(t, callback, began.Cookies()...).Header.Get("Location"), qt.Equals, "/login?error=state")
+	identity := first.call(t, "SessionService/GetSession", "{}", signedIn.Cookies()...)
+	c.Assert(identity.status, qt.Equals, http.StatusOK)
+	c.Assert(identity.body["kubernetesUsername"], qt.Equals, "oidc:prod-alex")
+	c.Assert(identity.body["displayName"], qt.Equals, "Alex Morgan")
+	again := first.visit(t, "/auth/oidc/login", signedIn.Cookies()...)
+	newCallback, err := issuer.Approve(again.Header.Get("Location"), oidctest.Person{Subject: "alex"})
+	c.Assert(err, qt.IsNil)
+	renewed := second.visit(t, pathOf(t, newCallback), again.Cookies()...)
+	c.Assert(renewed.Header.Get("Location"), qt.Equals, "/")
+	c.Assert(first.call(t, "SessionService/GetSession", "{}", signedIn.Cookies()...).status, qt.Equals, http.StatusUnauthorized)
+	c.Assert(second.call(t, "SessionService/Logout", "{}", renewed.Cookies()...).status, qt.Equals, http.StatusOK)
+	c.Assert(first.call(t, "SessionService/GetSession", "{}", renewed.Cookies()...).status, qt.Equals, http.StatusUnauthorized)
+}
+
+func sharedDatabase(t *testing.T) string {
+	t.Helper()
+	path := os.Getenv("PTAH_TEST_SESSION_DATABASE_FILE")
+	if path == "" {
+		t.Skip("set PTAH_TEST_SESSION_DATABASE_FILE for the PostgreSQL integration test")
+	}
+	return path
+}
+
+func nativeAPI(t *testing.T) (*httptest.Server, []byte, *atomic.Int32) {
+	t.Helper()
+	reviews := new(atomic.Int32)
+	kube := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || r.Header.Get("Impersonate-User") != "" {
+			http.Error(w, "unexpected identity", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api":
+			_, _ = w.Write([]byte(`{"kind":"APIVersions","versions":["v1"]}`))
+		case "/apis":
+			_, _ = w.Write([]byte(`{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"authentication.k8s.io","versions":[{"groupVersion":"authentication.k8s.io/v1","version":"v1"}],"preferredVersion":{"groupVersion":"authentication.k8s.io/v1","version":"v1"}}]}`))
+		case "/apis/authentication.k8s.io/v1":
+			_, _ = w.Write([]byte(`{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"authentication.k8s.io/v1","resources":[{"name":"selfsubjectreviews","namespaced":false,"kind":"SelfSubjectReview","verbs":["create"]}]}`))
+		case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+			reviews.Add(1)
+			_, _ = w.Write([]byte(`{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview","status":{"userInfo":{"username":"oidc:prod-alex"}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(kube.Close)
+	caBundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kube.Certificate().Raw})
+	return kube, caBundle, reviews
 }
 
 func newIssuer(t *testing.T) *oidctest.Provider {

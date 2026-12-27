@@ -46,6 +46,16 @@ type Options struct {
 	MaxConcurrency int
 }
 
+// Repository is the authoritative session store used by the browser and
+// the request interceptor.
+type Repository interface {
+	Create(kube.Principal) (string, *Session, error)
+	Lookup(string, Use) (*Session, error)
+	End(string) error
+	EndDigest([sha256.Size]byte) error
+	Run(context.Context, time.Duration)
+}
+
 // Use says whether a lookup is a person's action, which extends the idle
 // timeout, or a background read, which does not.
 type Use int
@@ -95,6 +105,10 @@ type Store struct {
 
 // NewStore returns an empty store.
 func NewStore(options Options) *Store {
+	return &Store{options: defaults(options), sessions: make(map[[sha256.Size]byte]*Session)}
+}
+
+func defaults(options Options) Options {
 	if options.IdleTimeout <= 0 {
 		options.IdleTimeout = DefaultIdleTimeout
 	}
@@ -107,7 +121,7 @@ func NewStore(options Options) *Store {
 	if options.MaxConcurrency <= 0 {
 		options.MaxConcurrency = DefaultMaxConcurrency
 	}
-	return &Store{options: options, sessions: make(map[[sha256.Size]byte]*Session)}
+	return options
 }
 
 // Create starts a session for the principal and returns its token. The
@@ -121,15 +135,7 @@ func (s *Store) Create(principal kube.Principal) (string, *Session, error) {
 		return "", nil, err
 	}
 	now := time.Now()
-	ctx, cancel := context.WithCancel(context.Background())
-	session := &Session{
-		principal:  principal,
-		started:    now,
-		lastAction: now,
-		ctx:        ctx,
-		cancel:     cancel,
-		slots:      make(chan struct{}, s.options.MaxConcurrency),
-	}
+	session := newSession(principal, now, s.options.MaxConcurrency)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,11 +143,19 @@ func (s *Store) Create(principal kube.Principal) (string, *Session, error) {
 		s.sweepLocked(now)
 	}
 	if len(s.sessions) >= s.options.MaxSessions {
-		cancel()
+		session.cancel()
 		return "", nil, ErrFull
 	}
 	s.sessions[digest(token)] = session
 	return token, session, nil
+}
+
+func newSession(principal kube.Principal, now time.Time, maxConcurrency int) *Session {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Session{
+		principal: principal, started: now, lastAction: now, ctx: ctx, cancel: cancel,
+		slots: make(chan struct{}, maxConcurrency),
+	}
 }
 
 // Lookup returns the token's session. A person's action extends the idle
@@ -182,12 +196,22 @@ func (s *Store) Rotate(token string) (string, *Session, error) {
 
 // Revoke ends the token's session. Revoking an unknown token does nothing.
 func (s *Store) Revoke(token string) {
-	key := digest(token)
+	_ = s.EndDigest(digest(token))
+}
+
+// EndDigest revokes a session retained by its digest during an OIDC redirect.
+func (s *Store) EndDigest(key [sha256.Size]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if session, ok := s.sessions[key]; ok {
 		s.endLocked(key, session)
 	}
+	return nil
+}
+
+// End revokes the token's session.
+func (s *Store) End(token string) error {
+	return s.EndDigest(digest(token))
 }
 
 // RevokeWhere ends every session whose principal matches, such as every
@@ -269,3 +293,6 @@ func newToken() (string, error) {
 func digest(token string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(token))
 }
+
+// Digest gives the opaque lookup key a sign-in may retain server-side.
+func Digest(token string) [sha256.Size]byte { return digest(token) }

@@ -55,3 +55,24 @@ jobs:
           key: envtest-${{ runner.os }}-${{ hashFiles('Makefile') }}
       - name: make test-envtest
         run: make test-envtest ENVTEST_BIN_DIR=.envtest
+
+  postgres:
+    name: Shared state and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Exercise PostgreSQL and replica routing
+        run: |
+          export DOCKER_CONTEXT="$(docker context show)"
+          KUBEBUILDER_ASSETS="$(make envtest-assets ENVTEST_BIN_DIR="$RUNNER_TEMP/envtest")"
+          export KUBEBUILDER_ASSETS
+          bash hack/postgres-test.sh

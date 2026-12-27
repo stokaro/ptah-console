@@ -25,6 +25,20 @@ data:
     oidc:
       issuerURL: {{ .Values.oidc.issuerURL | quote }}
       clientID: {{ .Values.oidc.clientID | quote }}
+      {{- if .Values.oidc.delegated }}
+      delegated: true
+      accountBindings: {{ toJson .Values.oidc.accountBindings }}
+      {{- if .Values.oidc.providers }}
+      providers:
+        {{- range .Values.oidc.providers }}
+        {{- $provider := omit . "clientSecret" }}
+        {{- if .clientSecret }}
+        {{- $_ := set $provider "clientSecretFile" (printf "/etc/ptah-console/providers/%s/secret" .id) }}
+        {{- end }}
+        - {{ toJson $provider }}
+        {{- end }}
+      {{- end }}
+      {{- end }}
       {{- with .Values.oidc.displayName }}
       displayName: {{ . | quote }}
       {{- end }}
@@ -35,8 +49,27 @@ data:
       {{- with .Values.oidc.extraScopes }}
       extraScopes: {{ toJson . }}
       {{- end }}
-    {{- else }}
+    {{- end }}
+    {{- if or (not .Values.oidc.enabled) .Values.oidc.delegated }}
     accounts: {{ toJson $accounts }}
+    {{- end }}
+    {{- if .Values.nativeTargets }}
+    nativeTargets:
+      {{- range .Values.nativeTargets }}
+      {{- $target := omit . "provider" }}
+      {{- $provider := omit .provider "clientSecret" }}
+      {{- if .provider.clientSecret }}
+      {{- $_ := set $provider "clientSecretFile" (printf "/etc/ptah-console/targets/%s/secret" .id) }}
+      {{- end }}
+      {{- $_ := set $target "provider" $provider }}
+      - {{ toJson $target }}
+      {{- end }}
+    {{- end }}
+    {{- if .Values.scim }}
+    scim: {{ toJson .Values.scim }}
+    {{- end }}
+    {{- if .Values.policy }}
+    policy: {{ toJson .Values.policy }}
     {{- end }}
     {{- with .Values.trustedProxies }}
     trustedProxies: {{ toJson . }}

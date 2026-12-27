@@ -68,8 +68,28 @@ rather than editing a spec the API refuses to change. */}}
 {{- end -}}
 {{- end -}}
 
+{{- define "ptah-console.peers" -}}
+{{- if .Values.state.secretName -}}
+{{- $needed := .Values.agents.enabled -}}
+{{- range .Values.nativeTargets -}}
+{{- if .connector -}}
+{{- $needed = true -}}
+{{- end -}}
+{{- end -}}
+{{- if $needed -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* What the schema cannot say: one TLS choice, and no ID or login twice. */}}
 {{- define "ptah-console.validate" -}}
+{{- if and (gt (int .Values.replicaCount) 1) (not .Values.state.secretName) -}}
+{{- fail "replicaCount: multiple replicas need a PostgreSQL state Secret" -}}
+{{- end -}}
+{{- if .Values.state.secretName -}}
+{{- if and (include "ptah-console.peers" .) (not (and .Values.state.peerTLSSecret .Values.state.peerServerName)) -}}
+{{- fail "state: agent or connector routing needs peerTLSSecret and peerServerName" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.tls.secretName .Values.tls.terminatedUpstream -}}
 {{- fail "tls: give secretName or terminatedUpstream, not both" -}}
 {{- end -}}
@@ -89,13 +109,10 @@ rather than editing a spec the API refuses to change. */}}
 {{- $_ := set $logins (lower .login) true -}}
 {{- end -}}
 {{- if .Values.oidc.enabled -}}
-{{- if .Values.accounts -}}
-{{- fail "oidc: people sign in through the provider, so accounts stays empty" -}}
-{{- end -}}
 {{- if .Values.passwords.secretName -}}
 {{- fail "oidc: people sign in through the provider, so passwords.secretName stays empty" -}}
 {{- end -}}
-{{- if or .Values.registry.enabled .Values.agents.enabled -}}
+{{- if and (not .Values.oidc.delegated) (or .Values.registry.enabled .Values.agents.enabled) -}}
 {{- fail "oidc: the registry and agents act as Console accounts; leave registry and agents off" -}}
 {{- end -}}
 {{- if not (hasPrefix "https://" .Values.oidc.issuerURL) -}}
@@ -104,9 +121,49 @@ rather than editing a spec the API refuses to change. */}}
 {{- if not .Values.oidc.clientID -}}
 {{- fail "oidc: clientID is the console's client at the provider" -}}
 {{- end -}}
+{{- $targets := dict -}}
+{{- $audiences := dict .Values.oidc.clientID true -}}
+{{- range .Values.nativeTargets -}}
+{{- if hasKey $targets .id -}}
+{{- fail "nativeTargets: each target needs a unique id" -}}
+{{- end -}}
+{{- if hasKey $audiences .provider.clientID -}}
+{{- fail "nativeTargets: each target needs a distinct audience" -}}
+{{- end -}}
+{{- $_ := set $targets .id true -}}
+{{- $_ := set $audiences .provider.clientID true -}}
+{{- end -}}
 {{- range .Values.oidc.subjects -}}
 {{- if hasPrefix "system:" (lower .name) -}}
 {{- fail (printf "oidc: subjects may not name %s; a system: name covers users the installer did not choose" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.oidc.delegated -}}
+{{- $providers := dict "default" true -}}
+{{- $issuers := dict .Values.oidc.issuerURL true -}}
+{{- range .Values.oidc.providers -}}
+{{- if hasKey $providers .id -}}
+{{- fail "oidc: each provider needs a unique id other than default" -}}
+{{- end -}}
+{{- if hasKey $issuers .issuerURL -}}
+{{- fail "oidc: each provider needs a distinct issuerURL" -}}
+{{- end -}}
+{{- $_ := set $providers .id true -}}
+{{- $_ := set $issuers .issuerURL true -}}
+{{- end -}}
+{{- $subjects := dict -}}
+{{- range .Values.oidc.accountBindings -}}
+{{- if not (hasKey $issuers .issuer) -}}
+{{- fail "oidc: each account binding's issuer must match a configured provider exactly" -}}
+{{- end -}}
+{{- if not (hasKey $ids .accountID) -}}
+{{- fail "oidc: each account binding must name an existing Console account" -}}
+{{- end -}}
+{{- $subject := toJson (list .issuer .subject) -}}
+{{- if hasKey $subjects $subject -}}
+{{- fail "oidc: an issuer and subject may only be bound once" -}}
+{{- end -}}
+{{- $_ := set $subjects $subject true -}}
 {{- end -}}
 {{- end -}}
 {{- else if not .Values.accounts -}}
@@ -140,6 +197,11 @@ ingress rule without peers would admit everyone.
 {{- end -}}
 {{- if not (and .Values.agents.address .Values.agents.serverName (contains "-----BEGIN CERTIFICATE-----" .Values.agents.caBundle)) -}}
 {{- fail "agents: address, serverName and caBundle are what an enrollment file tells agents; give all three" -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.scim -}}
+{{- if not (and .Values.oidc.enabled .Values.oidc.delegated .Values.state.secretName) -}}
+{{- fail "scim: requires delegated OIDC and a PostgreSQL state Secret" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

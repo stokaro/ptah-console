@@ -1,6 +1,6 @@
 Ptah Console for installation {{ .Values.installationID }} serves {{ .Values.publicURL }}.
 
-{{- if .Values.oidc.enabled }}
+{{- if and .Values.oidc.enabled (not .Values.oidc.delegated) }}
 People sign in with {{ .Values.oidc.displayName | default .Values.oidc.issuerURL }}. The API server has to
 trust issuer {{ .Values.oidc.issuerURL }} with audience {{ .Values.oidc.clientID }}; each person acts as the
 user it maps their token to. The roles this chart binds:
@@ -8,11 +8,16 @@ user it maps their token to. The roles this chart binds:
   {{ .kind }} {{ .name }}  ({{ join ", " .roles }})
 {{- end }}
 {{- else }}
+{{- if .Values.oidc.delegated }}
+People sign in with {{ .Values.oidc.displayName | default .Values.oidc.issuerURL }} and use the Console account bound to them.
+{{- end }}
 The accounts act in Kubernetes as:
 {{- range .Values.accounts }}
   {{ include "ptah-console.username" (dict "installationID" $.Values.installationID "id" .id) }}  ({{ .login }}: {{ join ", " .roles }})
 {{- end }}
 
+{{- if not .Values.oidc.enabled }}
 A changed password takes effect when the Pod restarts:
   kubectl -n {{ .Release.Namespace }} rollout restart deployment/{{ include "ptah-console.fullname" . }}
+{{- end }}
 {{- end }}

@@ -16,7 +16,6 @@ import (
 	"github.com/stokaro/ptah-console/internal/api"
 	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
-	"github.com/stokaro/ptah-console/internal/decision"
 	agentv1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/agent/v1"
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 	"github.com/stokaro/ptah-console/internal/gen/ptah/console/v1/consolev1connect"
@@ -85,7 +84,7 @@ func NewDispatcher(factory *Factory, auditLog *audit.Logger, clock func() time.T
 	consolev1connect.RegisterScopeServiceHandler(server, api.NewScopeService(factory, scope))
 	consolev1connect.RegisterSchemaServiceHandler(server, api.NewSchemaService(factory, scope))
 	consolev1connect.RegisterMigrationServiceHandler(server, api.NewMigrationService(factory, scope))
-	consolev1connect.RegisterDecisionServiceHandler(server, api.NewDecisionService(factory, scope, decision.NewLedger(), auditLog))
+	consolev1connect.RegisterDecisionServiceHandler(server, api.NewDecisionService(factory, scope, auditLog))
 	consolev1connect.RegisterWatchServiceHandler(server, api.NewWatchService(factory, scope, api.WatchOptions{StreamsPerSession: MaxPerAccount}))
 	consolev1connect.RegisterDiagnosticsServiceHandler(server, api.NewDiagnosticsService(factory, scope, nil))
 	consolev1connect.RegisterAuthoringServiceHandler(server, api.NewAuthoringService(factory, scope, auditLog))

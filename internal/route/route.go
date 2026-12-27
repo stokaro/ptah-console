@@ -25,6 +25,7 @@ import (
 	consolev1alpha1 "github.com/stokaro/ptah-console/api/v1alpha1"
 	"github.com/stokaro/ptah-console/internal/agent"
 	"github.com/stokaro/ptah-console/internal/agentlink"
+	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
 	agentv1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/agent/v1"
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
@@ -43,13 +44,14 @@ type Router struct {
 	namespace    string
 	thisCluster  string
 	instance     string
+	audit        *audit.Logger
 }
 
 // New returns a router for the registry in namespace. thisCluster is the
 // connection UID of the cluster the console runs in.
-func New(hub *agentlink.Hub, housekeeping client.Reader, users kube.ClientFactory, namespace, thisCluster string) *Router {
+func New(hub *agentlink.Hub, housekeeping client.Reader, users kube.ClientFactory, namespace, thisCluster string, log *audit.Logger) *Router {
 	instance, _ := os.Hostname()
-	return &Router{hub: hub, housekeeping: housekeeping, users: users, namespace: namespace, thisCluster: thisCluster, instance: instance}
+	return &Router{hub: hub, housekeeping: housekeeping, users: users, namespace: namespace, thisCluster: thisCluster, instance: instance, audit: log}
 }
 
 // Interceptor routes each call. It runs after the session interceptor, so a
@@ -76,7 +78,7 @@ func (r *Router) Interceptor() connect.ServerInterceptor {
 			if procedure.watch {
 				return r.watch(ctx, principal, connection, stream)
 			}
-			return r.unary(ctx, principal, connection, procedure, stream)
+			return r.unary(ctx, principal, connection, spec.Procedure, procedure, stream)
 		}
 	}
 }
@@ -143,21 +145,32 @@ func (r *Router) envelope(ctx context.Context, principal kube.Principal) *agentv
 }
 
 // unary sends one request down the channel and answers with its result.
-func (r *Router) unary(ctx context.Context, principal kube.Principal, connection string, procedure procedure, stream connect.ServerStream) error {
+func (r *Router) unary(ctx context.Context, principal kube.Principal, connection, method string, procedure procedure, stream connect.ServerStream) error {
 	request := procedure.request()
 	if err := stream.Receive(request); err != nil {
 		return err
+	}
+	var event audit.Event
+	if procedure.decision && r.audit != nil && !dryRun(request) {
+		event = forwardedWrite(principal, connection, method)
+		defer func() { r.audit.Record(ctx, event) }()
 	}
 	routed := procedure.wrap(request)
 	routed.Envelope = r.envelope(ctx, principal)
 	pending, err := r.hub.Send(ctx, connection, routed)
 	if err != nil {
+		if procedure.decision && errors.Is(err, agentlink.ErrLost) {
+			return connect.NewError(connect.CodeUnknown, "the decision may or may not have been made; read it back before sending it again")
+		}
+		event.Outcome, event.Reason = audit.Unavailable, "the console could not dispatch the operation to the agent"
 		return notSent(err)
 	}
+	event.RequestID = pending.ID
 	var last *agentv1.Result
 	for result := range pending.Results {
 		if result.GetLast() {
 			last = result
+			event.RequestID = result.GetRequestId()
 		}
 	}
 	switch {
@@ -167,11 +180,20 @@ func (r *Router) unary(ctx context.Context, principal kube.Principal, connection
 	case last == nil:
 		return connect.NewError(connect.CodeUnavailable, "the channel to the cluster ended before its answer arrived")
 	case last.GetFailure() != nil:
-		return failure(last.GetFailure())
+		err := failure(last.GetFailure())
+		event.Outcome = failureOutcome(err)
+		if event.Outcome != audit.Unknown {
+			event.Reason = "the agent refused the operation"
+		}
+		return err
 	}
 	response := procedure.unwrap(last)
 	if response == nil {
 		return connect.NewError(connect.CodeInternal, "the agent answered with another kind of result")
+	}
+	event.Outcome = answerOutcome(response)
+	if event.Outcome != audit.Unknown {
+		event.Reason = "the agent reported the operation's outcome"
 	}
 	return stream.Send(response)
 }

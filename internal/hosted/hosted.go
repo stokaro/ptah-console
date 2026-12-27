@@ -9,7 +9,11 @@ package hosted
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +34,8 @@ import (
 	"github.com/stokaro/ptah-console/internal/audit"
 	"github.com/stokaro/ptah-console/internal/auth/accounts"
 	"github.com/stokaro/ptah-console/internal/auth/clientaddr"
+	"github.com/stokaro/ptah-console/internal/auth/oidc"
+	"github.com/stokaro/ptah-console/internal/auth/ratelimit"
 	"github.com/stokaro/ptah-console/internal/auth/session"
 	"github.com/stokaro/ptah-console/internal/auth/signin"
 	"github.com/stokaro/ptah-console/internal/buildinfo"
@@ -36,8 +43,10 @@ import (
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 	"github.com/stokaro/ptah-console/internal/gen/ptah/console/v1/consolev1connect"
 	"github.com/stokaro/ptah-console/internal/kube"
+	"github.com/stokaro/ptah-console/internal/postgres"
 	"github.com/stokaro/ptah-console/internal/registry"
 	"github.com/stokaro/ptah-console/internal/route"
+	"github.com/stokaro/ptah-console/internal/scim"
 	"github.com/stokaro/ptah-console/internal/server"
 )
 
@@ -69,7 +78,26 @@ type Options struct {
 	Assets fs.FS
 	Logger *slog.Logger
 	Audit  *audit.Logger
-	Stdout io.Writer
+	// AuditDatabaseFile contains the audit writer's verified PostgreSQL URL.
+	AuditDatabaseFile string
+	// SessionDatabaseFile and SessionGeneration enable shared hosted
+	// account sessions.
+	SessionDatabaseFile string
+	SessionKeyFile      string
+	SessionGeneration   int64
+	sessionStore        session.Repository
+	stateDB             *sql.DB
+	stateSeal           *postgres.Seal
+	directory           *scim.Directory
+	peers               *agentlink.Peers
+	// Peer settings secure the relay between replicas that serve agents.
+	PeerAddress    string
+	PeerPort       int
+	PeerServerName string
+	PeerCertFile   string
+	PeerKeyFile    string
+	PeerCAFile     string
+	Stdout         io.Writer
 	// Listening, when set, is told the address the console listens on.
 	Listening func(net.Addr)
 	// AgentListen, when set, serves the agents of the registry's connections
@@ -108,6 +136,8 @@ func (o Options) transportProblem() error {
 
 // Run serves the console until ctx ends.
 func Run(ctx context.Context, options Options) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if err := options.transportProblem(); err != nil {
 		return err
 	}
@@ -118,6 +148,46 @@ func Run(ctx context.Context, options Options) error {
 	}
 	if err := options.configurationProblem(config); err != nil {
 		return err
+	}
+	if options.SessionDatabaseFile != "" {
+		db, err := postgres.Open(ctx, options.SessionDatabaseFile)
+		if err != nil {
+			return fmt.Errorf("open shared sessions: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+		options.stateDB = db
+		options.stateSeal, err = postgres.LoadSeal(options.SessionKeyFile)
+		if err != nil {
+			return fmt.Errorf("open shared sessions: %w", err)
+		}
+		revision, err := configRevision(config, passwords)
+		if err != nil {
+			return err
+		}
+		options.sessionStore, err = session.NewPostgresStore(ctx, db, config.InstallationID,
+			options.SessionGeneration, revision+":"+options.stateSeal.KeyID(), session.Options{})
+		if err != nil {
+			return fmt.Errorf("open shared sessions: %w", err)
+		}
+	}
+	if options.AuditDatabaseFile != "" {
+		db, err := postgres.Open(ctx, options.AuditDatabaseFile)
+		if err != nil {
+			return fmt.Errorf("open audit history: %w", err)
+		}
+		defer func() { _ = db.Close() }()
+		history, err := audit.NewHistory(ctx, db, config.InstallationID, options.Logger)
+		if err != nil {
+			return err
+		}
+		options.Audit = options.Audit.WithHistory(history)
+		go history.Run(ctx)
+	}
+	if config.SCIM != nil {
+		options.directory, err = scim.New(ctx, options.stateDB, config, options.SessionGeneration, options.Audit, options.Logger)
+		if err != nil {
+			return err
+		}
 	}
 	kubeConfig := options.Kube
 	if kubeConfig == nil {
@@ -132,27 +202,38 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
+	if agentListener != nil {
+		defer func() { _ = agentListener.listener.Close() }()
+	}
+	hasConnectors := false
+	for _, target := range config.NativeTargets {
+		hasConnectors = hasConnectors || target.Connector != nil
+	}
+	peer, err := options.listenForPeers(agentListener, config.InstallationID, hasConnectors)
+	if err != nil {
+		return err
+	}
+	if peer != nil {
+		defer func() { _ = peer.listener.Close() }()
+		options.peers = peer.peers
+	}
 	browser, err := options.browserFor(ctx, config, passwords, kubeConfig, agentListener)
 	if err != nil {
-		if agentListener != nil {
-			_ = agentListener.listener.Close()
-		}
 		return err
 	}
 	listener, err := net.Listen("tcp", options.Listen)
 	if err != nil {
-		if agentListener != nil {
-			_ = agentListener.listener.Close()
-		}
 		return fmt.Errorf("listen on %s: %w", options.Listen, err)
 	}
 	if options.Listening != nil {
 		options.Listening(listener.Addr())
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	go browser.store.Run(ctx, time.Minute)
 	served := server.Serve(ctx, server.NewHTTPServer(browser.handler, browser.tls, options.Logger), []net.Listener{listener})
+	peersServed := make(<-chan error)
+	if peer != nil {
+		peersServed = server.Serve(ctx, peer.server, []net.Listener{peer.listener})
+	}
 	agentsServed := make(<-chan error)
 	if agentListener != nil {
 		if agentsServed, err = agentListener.serve(ctx, kubeConfig, config.Registry.Namespace, options.Now, options.Logger); err != nil {
@@ -173,6 +254,10 @@ func Run(ctx context.Context, options Options) error {
 	case err := <-served:
 		return err
 	case err := <-agentsServed:
+		cancel()
+		<-served
+		return err
+	case err := <-peersServed:
 		cancel()
 		<-served
 		return err
@@ -200,42 +285,62 @@ func (o Options) configurationProblem(config *accounts.Config) error {
 	if config.OIDC == nil && o.OIDCClientSecretFile != "" {
 		return errors.New("--oidc-client-secret-file is for a configuration with oidc; this one lists accounts")
 	}
+	if config.SCIM != nil && o.SessionDatabaseFile == "" {
+		return errors.New("scim needs the shared PostgreSQL session store")
+	}
+	if o.SessionDatabaseFile != "" {
+		if o.SessionGeneration < 1 || o.SessionKeyFile == "" {
+			return errors.New("shared sessions need a positive --session-generation and --session-key-file")
+		}
+	}
 	return o.agentsProblem(config)
+}
+
+// configRevision requires every replica serving one generation to use the
+// same configuration and password hashes.
+func configRevision(config *accounts.Config, passwords *accounts.Passwords) (string, error) {
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	_, _ = sum.Write(raw)
+	if passwords != nil {
+		for _, account := range config.Accounts {
+			hash, _ := passwords.Hash(account.ID)
+			_, _ = io.WriteString(sum, strconv.Itoa(len(hash))+":")
+			_, _ = sum.Write(hash)
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // browserFor is the browser's side for how the configuration signs people
 // in: with an OpenID Connect provider, or with Console accounts.
 func (o Options) browserFor(ctx context.Context, config *accounts.Config, passwords *accounts.Passwords, kubeConfig *rest.Config, agents *agents) (*browserSide, error) {
-	if config.OIDC != nil {
+	if config.OIDC != nil && !config.OIDC.Delegated {
 		return o.oidcBrowser(ctx, config, kubeConfig)
 	}
-	return o.browser(config, passwords, kubeConfig, agents)
+	return o.browser(ctx, config, passwords, kubeConfig, agents)
 }
 
 // browserSide is what serves people: the web app and the console's services
 // behind a session, on the browser's listener.
 type browserSide struct {
 	handler http.Handler
-	store   *session.Store
+	store   session.Repository
 	tls     *tls.Config
 	origin  string
 }
 
-func (o Options) browser(config *accounts.Config, passwords *accounts.Passwords, kubeConfig *rest.Config, agents *agents) (*browserSide, error) {
+func (o Options) browser(ctx context.Context, config *accounts.Config, passwords *accounts.Passwords, kubeConfig *rest.Config, agents *agents) (*browserSide, error) {
 	usernames := make(map[string]string, len(config.Accounts))
 	displayNames := make(map[string]string, len(config.Accounts))
 	for _, account := range config.Accounts {
 		usernames[account.ID] = config.Username(account)
 		displayNames[account.ID] = account.DisplayName
 	}
-	factory, err := kube.NewHostedFactory(kubeConfig, usernames, generation)
-	if err != nil {
-		return nil, err
-	}
-	verifier, err := signin.New(signin.Options{
-		Config: config, Passwords: passwords, Now: o.Now,
-		PerLogin: o.PerLogin, PerAddress: o.PerAddress,
-	})
+	factory, err := kube.NewHostedFactory(kubeConfig, usernames, o.generation())
 	if err != nil {
 		return nil, err
 	}
@@ -247,17 +352,27 @@ func (o Options) browser(config *accounts.Config, passwords *accounts.Passwords,
 	if err != nil {
 		return nil, err
 	}
-	store := session.NewStore(session.Options{})
+	store := o.sessionStore
+	if store == nil {
+		store = session.NewStore(session.Options{})
+	}
 	cookies := session.Cookies{Secure: true}
-	sessions := api.NewHostedSession(store, cookies, api.HostedAccounts{
-		Verifier: verifier, Generation: generation, DisplayNames: displayNames,
-		Addresses: clientaddr.New(config.Proxies()),
-	}, factory, api.SessionFacts{Mode: consolev1.Mode_MODE_HOSTED, SignIn: consolev1.SignIn_SIGN_IN_ACCOUNTS, ReadOnly: o.ReadOnly}, o.Audit)
+	sessions, info, pages, err := o.accountSignIn(ctx, config, passwords, store, cookies, factory, displayNames, origin)
+	if err != nil {
+		return nil, err
+	}
 	scope := api.Scope{Candidates: config.Namespaces, Ceiling: config.Namespaces}
 	interceptors := []connect.ServerInterceptor{
 		session.Interceptor(store, cookies,
 			consolev1connect.InfoServiceGetInfoProcedure,
 			consolev1connect.SessionServiceLoginProcedure),
+	}
+	policy, err := compilePolicy(config, o.Audit)
+	if err != nil {
+		return nil, err
+	}
+	if policy != nil {
+		interceptors = append(interceptors, policy.intercept)
 	}
 	if o.ReadOnly {
 		interceptors = append(interceptors, api.ReadOnly(
@@ -273,23 +388,27 @@ func (o Options) browser(config *accounts.Config, passwords *accounts.Passwords,
 		if err != nil {
 			return nil, err
 		}
-		router := route.New(agents.hub, housekeeping, factory, config.Registry.Namespace, config.Registry.ConnectionUID)
+		router := route.New(agents.hub, housekeeping, factory, config.Registry.Namespace, config.Registry.ConnectionUID, o.Audit)
 		interceptors = append(interceptors, router.Interceptor())
 		connections = api.NewConnectionService(factory, housekeeping, enrollmentSelf(config), o.Now, o.Audit)
 		connections.Validity = agentlink.DefaultValidity
 		connections.Activated = agents.hub.EndPending
 		connections.Ended = agents.hub.End
 		connections.Connected = agents.hub.Connected
+		if o.stateDB != nil {
+			connections.PendingConnected = agents.hub.PendingConnected
+		}
 		connections.ThisCluster = config.Registry.ConnectionUID
 	}
 	handler, err := server.New(server.Options{
 		Mode:         consolev1.Mode_MODE_HOSTED,
-		Info:         api.InfoFacts{SignIn: consolev1.SignIn_SIGN_IN_ACCOUNTS},
+		Info:         info,
 		ReadOnly:     o.ReadOnly,
 		Assets:       o.Assets,
 		Origins:      []string{origin},
 		Logger:       o.Logger,
 		Interceptors: interceptors,
+		Pages:        pages,
 		Services: []func(*connect.Server){func(rpc *connect.Server) {
 			api.Register(rpc, sessions, factory, scope, o.Audit)
 			if connections != nil {
@@ -301,6 +420,92 @@ func (o Options) browser(config *accounts.Config, passwords *accounts.Passwords,
 		return nil, err
 	}
 	return &browserSide{handler: handler, store: store, tls: tlsConfig, origin: origin}, nil
+}
+
+// accountSignIn chooses how a person proves they can use an existing Console
+// account. Kubernetes clients and routing are the same for either method.
+func (o Options) accountSignIn(ctx context.Context, config *accounts.Config, passwords *accounts.Passwords, store session.Repository,
+	cookies session.Cookies, factory *kube.HostedFactory, displayNames map[string]string, origin string,
+) (*api.Session, api.InfoFacts, map[string]http.Handler, error) {
+	facts := api.SessionFacts{Mode: consolev1.Mode_MODE_HOSTED, SignIn: consolev1.SignIn_SIGN_IN_ACCOUNTS, ReadOnly: o.ReadOnly}
+	addresses := clientaddr.New(config.Proxies())
+	if config.OIDC != nil {
+		provider, err := o.oidcProvider(ctx, config.OIDC, origin)
+		if err != nil {
+			return nil, api.InfoFacts{}, nil, err
+		}
+		facts.SignIn = consolev1.SignIn_SIGN_IN_OIDC_DELEGATED
+		pages, choices, err := o.delegatedPages(ctx, config, provider, store, cookies, origin, addresses)
+		if err != nil {
+			return nil, api.InfoFacts{}, nil, err
+		}
+		if o.directory != nil {
+			for pattern, handler := range o.directory.Pages() {
+				pages[pattern] = handler
+			}
+		}
+		sessions := api.NewOIDCSession(store, cookies, provider.Name(), func(p kube.Principal) string {
+			return displayNames[p.AccountID]
+		}, factory, facts, o.Audit)
+		return sessions, api.InfoFacts{SignIn: facts.SignIn, SignInProvider: provider.Name(), SignInProviders: choices}, pages, nil
+	}
+	verifier, err := signin.New(signin.Options{
+		Config: config, Passwords: passwords, Now: o.Now, PerLogin: o.PerLogin, PerAddress: o.PerAddress,
+	})
+	if err != nil {
+		return nil, api.InfoFacts{}, nil, err
+	}
+	sessions := api.NewHostedSession(store, cookies, api.HostedAccounts{
+		Verifier: verifier, Generation: o.generation(), DisplayNames: displayNames, Addresses: addresses,
+	}, factory, facts, o.Audit)
+	return sessions, api.InfoFacts{SignIn: facts.SignIn}, nil, nil
+}
+
+func (o Options) delegatedPages(ctx context.Context, config *accounts.Config, primary *oidc.Provider, store session.Repository,
+	cookies session.Cookies, origin string, addresses clientaddr.Resolver,
+) (map[string]http.Handler, []*consolev1.SignInProvider, error) {
+	pages := make(map[string]http.Handler)
+	starts := ratelimit.New(startsEvery, startsBurst, startsKeys)
+	addProvider := func(provider *oidc.Provider, suffix string) *consolev1.SignInProvider {
+		signIn := &oidcSignIn{
+			signer: o.signer(provider, config.InstallationID), store: store, cookies: cookies, generation: o.generation(),
+			delegated: config, directory: o.directory, starts: starts, addresses: addresses, audit: o.Audit, logger: o.Logger, now: o.Now,
+		}
+		signIn.addPages(pages, suffix)
+		return &consolev1.SignInProvider{Name: provider.Name(), LoginPath: oidc.LoginPath + suffix}
+	}
+	base := addProvider(primary, "")
+	if len(config.OIDC.Providers) == 0 {
+		return pages, nil, nil
+	}
+	choices := []*consolev1.SignInProvider{base}
+	for _, entry := range config.OIDC.Providers {
+		secret, err := readClientSecret(entry.ClientSecretFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("OIDC provider %s: %w", entry.ID, err)
+		}
+		suffix := "/" + entry.ID
+		provider, err := oidc.NewProviderAt(ctx, entry.ClientConfig(), origin+oidc.CallbackPath+suffix, secret, o.Now)
+		if err != nil {
+			return nil, nil, fmt.Errorf("OIDC provider %s: %w", entry.ID, err)
+		}
+		choices = append(choices, addProvider(provider, suffix))
+	}
+	return pages, choices, nil
+}
+
+func (o Options) signer(provider *oidc.Provider, installation string) *oidc.Signer {
+	if o.stateDB != nil {
+		return oidc.NewSharedSigner(provider, o.Now, o.stateDB, o.stateSeal, installation, o.SessionGeneration)
+	}
+	return oidc.NewSigner(provider, o.Now)
+}
+
+func (o Options) generation() uint64 {
+	if o.SessionGeneration > 0 && o.stateDB != nil {
+		return uint64(o.SessionGeneration)
+	}
+	return generation
 }
 
 // tlsConfig is nil behind a proxy that terminates TLS.

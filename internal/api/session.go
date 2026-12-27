@@ -32,7 +32,7 @@ type SessionFacts struct {
 type Session struct {
 	consolev1connect.UnimplementedSessionServiceHandler
 
-	store   *session.Store
+	store   session.Repository
 	cookies session.Cookies
 	factory kube.ClientFactory
 	facts   SessionFacts
@@ -56,7 +56,7 @@ type Session struct {
 
 // NewLocalSession returns the SessionService of ptah-console local.
 func NewLocalSession(
-	store *session.Store,
+	store session.Repository,
 	cookies session.Cookies,
 	launcher *launch.Launcher,
 	principal kube.Principal,
@@ -83,7 +83,7 @@ type HostedAccounts struct {
 
 // NewHostedSession returns the SessionService of a hosted console.
 func NewHostedSession(
-	store *session.Store,
+	store session.Repository,
 	cookies session.Cookies,
 	hosted HostedAccounts,
 	factory kube.ClientFactory,
@@ -101,7 +101,7 @@ func NewHostedSession(
 // sign in with an OpenID Connect provider, at pages of their own; it signs
 // nobody in itself. nameOf names a sign-in's person as the provider did.
 func NewOIDCSession(
-	store *session.Store,
+	store session.Repository,
 	cookies session.Cookies,
 	provider string,
 	nameOf func(kube.Principal) string,
@@ -150,7 +150,9 @@ func (s *Session) Login(ctx context.Context, request *consolev1.LoginRequest) (*
 // new one, so signing in always rotates.
 func (s *Session) start(_ context.Context, info *connect.CallInfo, principal kube.Principal) error {
 	if old, ok := s.cookies.Token(info.RequestHeader().Values("Cookie")); ok {
-		s.store.Revoke(old)
+		if err := s.store.End(old); err != nil {
+			return connect.NewError(connect.CodeUnavailable, "the previous session could not be revoked").WithCause(err)
+		}
 	}
 	token, _, err := s.store.Create(principal)
 	if errors.Is(err, session.ErrFull) {
@@ -215,10 +217,13 @@ func (s *Session) GetSession(ctx context.Context, _ *consolev1.GetSessionRequest
 func (s *Session) Logout(ctx context.Context, _ *consolev1.LogoutRequest) (*consolev1.LogoutResponse, error) {
 	info, _ := connect.CallInfoForServerContext(ctx)
 	if token, ok := s.cookies.Token(info.RequestHeader().Values("Cookie")); ok {
-		if current, err := s.store.Lookup(token, session.Background); err == nil {
+		current, err := s.store.Lookup(token, session.Background)
+		if err := s.store.End(token); err != nil {
+			return nil, connect.NewError(connect.CodeUnavailable, "the session could not be revoked").WithCause(err)
+		}
+		if err == nil {
 			s.record(ctx, "sign-out", audit.Admitted, current.Principal(), "")
 		}
-		s.store.Revoke(token)
 	}
 	info.ResponseHeader().Add("Set-Cookie", s.cookies.Clear().String())
 	return &consolev1.LogoutResponse{}, nil

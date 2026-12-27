@@ -32,6 +32,8 @@ type InfoFacts struct {
 	SignIn consolev1.SignIn
 	// SignInProvider names the OpenID Connect provider on the sign-in page.
 	SignInProvider string
+	// SignInProviders are the options of a multi-provider console.
+	SignInProviders []*consolev1.SignInProvider
 }
 
 // NewInfo returns the InfoService for a console running in mode.
@@ -53,6 +55,7 @@ func (i *Info) GetInfo(context.Context, *consolev1.GetInfoRequest) (*consolev1.G
 		PlanContractVersions: readContracts,
 		SignIn:               i.facts.SignIn,
 		SignInProvider:       i.facts.SignInProvider,
+		SignInProviders:      i.facts.SignInProviders,
 	}, nil
 }
 

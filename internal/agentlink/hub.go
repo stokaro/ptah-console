@@ -46,13 +46,18 @@ type Hub struct {
 	namespace    string
 	now          func() time.Time
 	logger       *slog.Logger
+	peers        *Peers
 
 	mu       sync.Mutex
 	channels map[string]*channel
 	// pending are the channels of enrollments waiting for activation, which
 	// nothing is sent down.
-	pending map[string]context.CancelFunc
+	pending map[string]*pendingChannel
 }
+
+// SetPeers enables routing through mutually authenticated console replicas.
+// Call it before serving any channels.
+func (h *Hub) SetPeers(peers *Peers) { h.peers = peers }
 
 // NewHub returns a hub for the registry in namespace, which it reads and
 // writes the status of through housekeeping, the console's own identity.
@@ -65,15 +70,18 @@ func NewHub(housekeeping client.Client, namespace string, now func() time.Time, 
 	}
 	return &Hub{
 		housekeeping: housekeeping, namespace: namespace, now: now, logger: logger,
-		channels: make(map[string]*channel), pending: make(map[string]context.CancelFunc),
+		channels: make(map[string]*channel), pending: make(map[string]*pendingChannel),
 	}
 }
 
 // channel is one open channel.
 type channel struct {
-	binding *agentv1.Binding
-	key     client.ObjectKey
-	end     context.CancelFunc
+	binding  *agentv1.Binding
+	key      client.ObjectKey
+	verifier string
+	ctx      context.Context
+	end      context.CancelFunc
+	owner    owner
 
 	sending sync.Mutex
 	stream  agentv1connect.AgentServiceChannelServerStream
@@ -101,9 +109,15 @@ func (c *channel) finish(id string) {
 	}
 }
 
-func (c *channel) send(frame *agentv1.ChannelResponse) error {
+func (c *channel) send(ctx context.Context, frame *agentv1.ChannelResponse) error {
 	c.sending.Lock()
 	defer c.sending.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
 	frame.Binding = c.binding
 	return c.stream.Send(frame)
 }
@@ -147,14 +161,27 @@ func (h *Hub) Channel(ctx context.Context, stream agentv1connect.AgentServiceCha
 			first.GetBinding().GetConnectionUid(), first.GetBinding().GetConnectionGeneration(), binding.GetConnectionUid(), binding.GetConnectionGeneration())
 	}
 	key := client.ObjectKeyFromObject(entry)
-	if err := h.markUsed(ctx, key, credential.Verifier, now); err != nil {
+	if err := h.markUsed(ctx, key, binding, credential.Verifier, h.now()); err != nil {
 		return connect.NewError(connect.CodeUnavailable, "the console could not record the channel").WithCause(err)
 	}
 
 	ctx, end := context.WithDeadline(ctx, endOf(credential))
 	defer end()
-	open := &channel{binding: binding, key: key, end: end, stream: stream, waiting: make(map[string]*waiter)}
-	h.replace(open)
+	open := &channel{
+		binding: binding, key: key, verifier: credential.Verifier,
+		ctx: ctx, end: end, stream: stream, waiting: make(map[string]*waiter),
+	}
+	if h.peers != nil {
+		open.owner, err = h.peers.claim(ctx, binding.GetConnectionUid(), binding.GetConnectionGeneration())
+		if err != nil {
+			return connect.NewError(connect.CodeUnavailable, "the console could not claim the channel").WithCause(err)
+		}
+		defer h.peers.release(binding.GetConnectionUid(), open.owner)
+		go h.peers.maintain(ctx, binding.GetConnectionUid(), open.owner, end)
+	}
+	if err := h.publish(open); err != nil {
+		return connect.NewError(connect.CodeUnavailable, "the console no longer owns the channel").WithCause(err)
+	}
 	defer h.closed(open)
 	h.logger.Info("an agent opened its channel", "connection", binding.GetConnectionUid(), "generation", binding.GetConnectionGeneration(),
 		"agent", hello.GetAgentVersion())
@@ -209,22 +236,17 @@ var errNotAccepted = errors.New("agentlink: no connection accepts the credential
 // markUsed records that the credential authenticated a channel, and retires
 // an older credential of the connection: it stays accepted for at most
 // RotationOverlap.
-func (h *Hub) markUsed(ctx context.Context, key client.ObjectKey, verifier string, now time.Time) error {
+func (h *Hub) markUsed(ctx context.Context, key client.ObjectKey, binding *agentv1.Binding, verifier string, now time.Time) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		entry := &consolev1alpha1.ConsoleCluster{}
 		if err := h.housekeeping.Get(ctx, key, entry); err != nil {
 			return err
 		}
+		used, err := h.boundCredential(ctx, entry, binding, verifier, now)
+		if err != nil {
+			return err
+		}
 		credentials := entry.Status.Channel.Credentials
-		var used *consolev1alpha1.ChannelCredential
-		for index := range credentials {
-			if credentials[index].Verifier == verifier {
-				used = &credentials[index]
-			}
-		}
-		if used == nil {
-			return errors.New("the credential was removed while the channel opened")
-		}
 		if used.FirstUsedAt == nil {
 			used.FirstUsedAt = &metav1.Time{Time: now}
 		}
@@ -246,6 +268,44 @@ func (h *Hub) markUsed(ctx context.Context, key client.ObjectKey, verifier strin
 		})
 		return h.housekeeping.Status().Update(ctx, entry)
 	})
+}
+
+// boundCredential checks the exact channel, including the registry
+// generation, after a hello and before a shared owner dispatches a frame.
+func (h *Hub) boundCredential(ctx context.Context, entry *consolev1alpha1.ConsoleCluster,
+	binding *agentv1.Binding, verifier string, now time.Time,
+) (*consolev1alpha1.ChannelCredential, error) {
+	channel := entry.Status.Channel
+	if entry.Spec.Profile != consolev1alpha1.ProfileAgent || entry.Spec.ConnectionUID != binding.GetConnectionUid() ||
+		channel == nil || channel.Generation < 1 || uint64(channel.Generation) != binding.GetConnectionGeneration() {
+		return nil, errNotAccepted
+	}
+	fence, err := FenceOf(ctx, h.housekeeping, h.namespace, entry.Spec.ConnectionUID)
+	if err != nil {
+		return nil, err
+	}
+	if fence.Fences(channel.Generation) {
+		return nil, errNotAccepted
+	}
+	for i := range channel.Credentials {
+		credential := &channel.Credentials[i]
+		if credential.Verifier == verifier && live(credential, now) {
+			return credential, nil
+		}
+	}
+	return nil, errNotAccepted
+}
+
+func (h *Hub) publish(open *channel) error {
+	if h.peers != nil {
+		_, release, err := h.peers.hold(open.ctx, open.binding.GetConnectionUid(), open.owner.epoch)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	h.replace(open)
+	return nil
 }
 
 // replace makes open the connection's channel and ends the one it replaces.
@@ -273,7 +333,7 @@ func (h *Hub) closed(open *channel) {
 		open.finish(id)
 	}
 	open.mu.Unlock()
-	if current {
+	if current && h.peers == nil {
 		h.disconnected(open.key)
 	}
 }
@@ -351,11 +411,38 @@ type Pending struct {
 // ID. The envelope's other fields are the caller's. Cancelling ctx asks the
 // agent to end the request.
 func (h *Hub) Send(ctx context.Context, connectionUID string, request *agentv1.Request) (*Pending, error) {
+	if h.peers != nil {
+		active, err := h.peers.lookup(ctx, connectionUID)
+		if err != nil {
+			return nil, err
+		}
+		if active.address != h.peers.address {
+			return h.peers.forward(ctx, active, connectionUID, request)
+		}
+		return h.sendLocal(ctx, connectionUID, active.epoch, request)
+	}
+	return h.sendLocal(ctx, connectionUID, "", request)
+}
+
+func (h *Hub) sendLocal(ctx context.Context, connectionUID, epoch string, request *agentv1.Request) (*Pending, error) {
 	h.mu.Lock()
 	open, ok := h.channels[connectionUID]
 	h.mu.Unlock()
-	if !ok {
+	if !ok || open.owner.epoch != epoch {
 		return nil, ErrNotConnected
+	}
+	if h.peers != nil {
+		entry := &consolev1alpha1.ConsoleCluster{}
+		if err := h.housekeeping.Get(ctx, open.key, entry); err != nil {
+			return nil, err
+		}
+		if _, err := h.boundCredential(ctx, entry, open.binding, open.verifier, h.now()); err != nil {
+			if errors.Is(err, errNotAccepted) {
+				open.end()
+				return nil, ErrNotConnected
+			}
+			return nil, err
+		}
 	}
 	id, err := newRequestID()
 	if err != nil {
@@ -374,16 +461,35 @@ func (h *Hub) Send(ctx context.Context, connectionUID string, request *agentv1.R
 	}
 	open.waiting[id] = waiting
 	open.mu.Unlock()
-	if err := open.send(&agentv1.ChannelResponse{Body: &agentv1.ChannelResponse_Request{Request: request}}); err != nil {
+	frame := &agentv1.ChannelResponse{Body: &agentv1.ChannelResponse_Request{Request: request}}
+	var sent error
+	if h.peers != nil {
+		var held context.Context
+		var release func()
+		held, release, sent = h.peers.hold(ctx, connectionUID, epoch)
+		if sent != nil {
+			open.mu.Lock()
+			open.finish(id)
+			open.mu.Unlock()
+			return nil, sent
+		}
+		stopSending := context.AfterFunc(held, open.end)
+		sent = open.send(held, frame)
+		stopSending()
+		release()
+	} else {
+		sent = open.send(ctx, frame)
+	}
+	if sent != nil {
 		open.end()
-		return nil, fmt.Errorf("%w: %w", ErrLost, err)
+		return nil, fmt.Errorf("%w: %w", ErrLost, sent)
 	}
 	stop := context.AfterFunc(ctx, func() {
 		open.mu.Lock()
 		_, pending := open.waiting[id]
 		open.mu.Unlock()
 		if pending {
-			_ = open.send(&agentv1.ChannelResponse{Body: &agentv1.ChannelResponse_Cancel{Cancel: &agentv1.Cancel{RequestId: id}}})
+			_ = open.send(open.ctx, &agentv1.ChannelResponse{Body: &agentv1.ChannelResponse_Cancel{Cancel: &agentv1.Cancel{RequestId: id}}})
 		}
 	})
 	open.mu.Lock()
@@ -398,6 +504,9 @@ func (h *Hub) Send(ctx context.Context, connectionUID string, request *agentv1.R
 
 // End ends the connection's channel, if one is open.
 func (h *Hub) End(connectionUID string) {
+	if h.peers != nil {
+		h.peers.end(connectionUID)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if open, ok := h.channels[connectionUID]; ok {
@@ -407,6 +516,10 @@ func (h *Hub) End(connectionUID string) {
 
 // Connected reports whether the connection has a channel open.
 func (h *Hub) Connected(connectionUID string) bool {
+	if h.peers != nil {
+		_, err := h.peers.lookup(context.Background(), connectionUID)
+		return err == nil
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	_, ok := h.channels[connectionUID]

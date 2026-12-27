@@ -44,6 +44,8 @@ type ConnectionService struct {
 	Ended func(connectionUID string)
 	// Connected reports whether a connection's channel is open now.
 	Connected func(connectionUID string) bool
+	// PendingConnected checks the current lease of an enrolled agent.
+	PendingConnected func(context.Context, string) (bool, error)
 	// ThisCluster is the connection UID of the cluster the console runs in.
 	ThisCluster string
 }
@@ -133,6 +135,13 @@ func (s *ConnectionService) ListEnrollments(ctx context.Context, _ *consolev1.Li
 			ApproverClusterRole: item.Spec.ApproverClusterRole, Fingerprint: item.Status.Fingerprint,
 			AgentConnected: meta.IsStatusConditionTrue(item.Status.Conditions, consolev1alpha1.ConditionAgentConnected),
 		}
+		if listed.AgentConnected && s.PendingConnected != nil {
+			connected, err := s.PendingConnected(ctx, listed.ConnectionUid)
+			if err != nil {
+				return nil, connect.NewError(connect.CodeUnavailable, "the console could not check the enrolled agent's channel").WithCause(err)
+			}
+			listed.AgentConnected = connected
+		}
 		for _, account := range item.Spec.Accounts {
 			roles := make([]string, 0, len(account.Roles))
 			for _, role := range account.Roles {
@@ -161,7 +170,8 @@ func (s *ConnectionService) ActivateEnrollment(ctx context.Context, request *con
 	if err != nil {
 		return nil, err
 	}
-	entry, err := enrollment.Activate(ctx, user, s.housekeeping, s.self.Namespace, request.GetClusterName(), s.now(), s.Validity)
+	entry, err := enrollment.ActivateWithConnectionCheck(ctx, user, s.housekeeping, s.self.Namespace,
+		request.GetClusterName(), s.now(), s.Validity, s.PendingConnected)
 	event := audit.Event{
 		Action: "activate-enrollment", Context: principal.Context, AccountID: principal.AccountID,
 		Namespace: s.self.Namespace, Kind: "ConsoleCluster", Name: request.GetClusterName(), Outcome: audit.Admitted,

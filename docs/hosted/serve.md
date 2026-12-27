@@ -74,15 +74,15 @@ plugin has to enforce NetworkPolicy for that to hold. The resolved address is
 written into the audit line of every sign-in.
 
 Signing in replaces the session the browser had. A session ends after 30
-minutes without an action or 8 hours after sign-in, on sign-out, and when the
-console restarts: sessions live in the one replica's memory, so a rollout
-signs everyone out, which is also how a changed password takes effect.
+minutes without an action or 8 hours after sign-in, or on sign-out. The
+default memory store ends sessions on restart. A [shared session store](replicas.md)
+keeps sessions across process restarts within the same configuration generation.
 
 ## Flags
 
 | Flag | Meaning |
 | --- | --- |
-| `--config`, `--passwords` | The two files. Both are required. |
+| `--config`, `--passwords` | The configuration and the passwords file for password sign-in. |
 | `--listen` | The address to serve on; `:8443` by default. |
 | `--tls-cert-file`, `--tls-key-file` | Serve HTTPS with this certificate. |
 | `--tls-terminated-upstream` | Serve plain HTTP to a proxy that terminates TLS. |

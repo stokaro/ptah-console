@@ -20,13 +20,12 @@ var (
 func TestTheSameDecisionNamesTheSameObject(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	ledger := decision.NewLedger()
 
-	first := ledger.Begin(alice, plan, "ptah-console-")
-	again := ledger.Begin(alice, plan, "ptah-console-")
+	first := decision.Identify(alice, plan, "ptah-console-")
+	again := decision.Identify(alice, plan, "ptah-console-")
 	otherPlan := plan
 	otherPlan.Payload = "uid-plan/sha256:bb"
-	different := ledger.Begin(alice, otherPlan, "ptah-console-")
+	different := decision.Identify(alice, otherPlan, "ptah-console-")
 
 	c.Assert(again.Name, qt.Equals, first.Name)
 	c.Assert(again.RequestID, qt.Equals, first.RequestID)
@@ -34,21 +33,11 @@ func TestTheSameDecisionNamesTheSameObject(t *testing.T) {
 	c.Assert(first.Name, qt.Matches, `ptah-console-[0-9a-f]{20}`)
 }
 
-// Two people deciding the same thing make two decisions, and neither can
-// read the other's request.
-func TestAnotherPersonsRequestIsRefused(t *testing.T) {
+func TestDifferentPeopleGetDifferentDecisionNames(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	ledger := decision.NewLedger()
-	mine := ledger.Begin(alice, plan, "ptah-console-")
-	theirs := ledger.Begin(bob, plan, "ptah-console-")
-
-	_, readOwn := ledger.Get(alice, mine.RequestID)
-	_, readOther := ledger.Get(bob, mine.RequestID)
-	_, readMissing := ledger.Get(alice, "0000")
-
+	mine := decision.Identify(alice, plan, "ptah-console-")
+	theirs := decision.Identify(bob, plan, "ptah-console-")
 	c.Assert(theirs.Name, qt.Not(qt.Equals), mine.Name)
-	c.Assert(readOwn, qt.IsNil)
-	c.Assert(readOther, qt.ErrorIs, decision.ErrNotYours)
-	c.Assert(readMissing, qt.ErrorIs, decision.ErrNotFound)
+	c.Assert(theirs.RequestID, qt.Not(qt.Equals), mine.RequestID)
 }

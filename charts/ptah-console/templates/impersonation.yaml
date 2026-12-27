@@ -1,4 +1,4 @@
-{{- if not .Values.oidc.enabled -}}
+{{- if or (not .Values.oidc.enabled) .Values.oidc.delegated -}}
 {{- $usernames := list -}}
 {{- range .Values.accounts -}}
 {{- $usernames = append $usernames (include "ptah-console.username" (dict "installationID" $.Values.installationID "id" .id)) -}}

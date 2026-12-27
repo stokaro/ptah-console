@@ -6,9 +6,12 @@ toolchain go1.27.5
 
 require (
 	connectrpc.com/connect/v2 v2.2.0
+	github.com/coder/websocket v1.8.15
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/frankban/quicktest v1.14.6
 	github.com/go-jose/go-jose/v4 v4.1.9
+	github.com/hashicorp/yamux v0.1.2
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.62.0
 	google.golang.org/protobuf v1.36.12
@@ -20,7 +23,9 @@ require (
 )
 
 require (
-	github.com/coder/websocket v1.8.15 // indirect
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect

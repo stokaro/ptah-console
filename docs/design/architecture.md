@@ -4,8 +4,7 @@ How the console is put together across the phases of
 stokaro/ptah-operator#588: the modes, whom each request runs as, how it
 reaches a cluster, where state lives, and what the operator holds whatever
 the console does. Each section links to the page with the details. The page
-describes console 0.4.1, built against operator v0.2.19. Everything under
-[Not built](#not-built) is proposed in #588 and not built.
+describes console 0.5.0, built against operator v0.2.21.
 
 ## Phases
 
@@ -14,8 +13,8 @@ describes console 0.4.1, built against operator v0.2.19. Everything under
 | 1, local and co-located | `ptah-console local` with the person's own kubeconfig; `ptah-console serve` beside the operator, with Console accounts and exact impersonation | console 0.1.0, on operator v0.2.5 |
 | 2, external clusters | an outbound agent in each other cluster, the connection registry, enrollment, credential rotation, disable, quarantine and removal | console 0.2.0, on operator v0.2.8 |
 | 3, optional identity and connectivity | sign-in with OpenID Connect | console 0.2.0, with the person's own token and on the hosting cluster only: see [Where the build departs from #588](#where-the-build-departs-from-588) |
-| | OIDC through agents, native per-target credentials, a transport-only connector | not built |
-| 4, scale and integrations | more than one replica, shared sessions, federation, external audit | not built |
+| | Delegated OIDC through agents, native per-target credentials and a transport-only connector | console 0.5.0 |
+| 4, scale and integrations | shared sessions and channel ownership, federation, policy and audit history | console 0.5.0 |
 
 ## The parts
 
@@ -78,16 +77,12 @@ These hold for every profile:
   decides what happens. The registry has the one exception, in
   [Where the build departs from #588](#where-the-build-departs-from-588).
 
-Which combinations exist:
-
-- A hosted configuration signs people in with `accounts` or with `oidc`,
-  never both.
-- The registry, and with it every external cluster, needs `accounts`, because
-  agents act as Console accounts. A console with `oidc` reaches only the
-  cluster it runs in.
-- `local` acts with one context and has no registry.
-- One person under two profiles is two Kubernetes identities. The console
-  never merges them, by email or by anything else.
+A hosted installation chooses a primary sign-in profile. Password sign-in
+and delegated OpenID Connect use Console accounts and can use agents. Native
+OpenID Connect passes the person's token to a specific API server. Each
+native target supplies its own issuer, audience and TLS trust, and can be
+reached directly or through its connector. The browser signs in to the target
+it chooses. Local mode uses one kubeconfig context.
 
 [Authentication](authentication.md), the [security model](../security.md),
 [Hosted accounts](../hosted/accounts.md) and
@@ -127,8 +122,10 @@ runs as one person, and RBAC on the target decides.
 
 | State | Where | After a restart |
 | --- | --- | --- |
-| Sessions, launch links, OIDC sign-ins in progress, ID and refresh tokens | the memory of the one process | gone: everyone signs in again |
-| The ledger of decisions sent and not yet read back | memory | gone, and nothing is replayed: a decision's object name is derived from who decided what, so its outcome is read back from Kubernetes by that name |
+| Sessions and OIDC sign-ins | process memory by default, verified PostgreSQL for shared sessions | shared sessions survive process restart within the same configuration generation |
+| Agent and connector ownership | process memory by default, a short PostgreSQL lease when replicas share state | transports reconnect after their owner stops |
+| Action history | optional PostgreSQL audit history and an external log collector | retained under the configured policy |
+| Decision outcomes | Kubernetes, by the deterministic name derived from who decided what | the outcome can be read back under that name |
 | The hosted configuration: installation ID, public URL, namespace ceiling, accounts | a ConfigMap rendered from the chart's values | kept |
 | Password hashes, TLS keys, the OIDC client secret | Secrets the chart mounts by name | kept |
 | The impersonation allowlist and each account's RoleBindings | RBAC objects the chart renders | kept |
@@ -138,7 +135,7 @@ runs as one person, and RBAC on the target decides.
 | The credential plugins a person agreed to run, in local mode | one state file, mode 0600 in a 0700 directory | kept |
 | Schemas, migrations, plans, approvals and their history | the operator's own resources | the operator's |
 
-The console has no database and copies nothing the operator holds. It reads
+The console reads the operator resources where the operator stores them. It reads
 no Secret, `PtahResultRecord`, ConfigMap, `PtahRealm` or Lease, and writes no
 status of an operator kind; [What each screen reads](ui-api-mapping.md) lists
 what it does read.
@@ -146,7 +143,7 @@ what it does read.
 ## What the operator holds whatever the console does
 
 The console sends ordinary requests to the API server, so it can do nothing a
-person could not do with `kubectl` and the same identity. In operator v0.2.19
+person could not do with `kubectl` and the same identity. In operator v0.2.21
 these hold whether a console is installed, down or removed:
 
 - Approval and acknowledgment admission stamps who decided from the
@@ -208,43 +205,17 @@ The [security model](../security.md) has the details.
 
 | #588 | Built | Recorded |
 | --- | --- | --- |
-| §15: Console OIDC maps the provider's issuer and subject to an administrator-approved Console account, which is then impersonated, and no API server needs OIDC setup. §4: adding OIDC keeps each person's existing mapping. | The console passes the person's ID token to the hosting API server, which has to trust the issuer, and impersonates nobody. A configuration has `accounts` or `oidc`, so a person's Kubernetes username changes with that choice, and an OIDC console has no registry and no external cluster. | Owner decision of 2026-10-24 in stokaro/ptah-console#123; [Sign in with OpenID Connect](../hosted/oidc.md) |
+| §15: Console OIDC maps the provider's issuer and subject to an administrator-approved Console account, which is then impersonated, and no API server needs OIDC setup. §4: adding OIDC keeps each person's existing mapping. | The console passes the person's ID token to the hosting API server, which has to trust the issuer, and impersonates nobody. The initial OIDC profile authenticated to the hosting API directly. Version 0.5.0 adds separate delegated and native target choices. | Owner decision of 2026-10-24 in stokaro/ptah-console#123; [Sign in with OpenID Connect](../hosted/oidc.md) |
 | §13: `ConsoleCluster` and `ConsoleClusterPreferences`, with enrollment and verifier state in installation ConfigMaps and Secrets. | Two more kinds, `ConsoleClusterEnrollment` and `ConsoleClusterRevocation`. The verifiers are in the status of the enrollment and of the `ConsoleCluster`, which only the console's ServiceAccount writes. The hosted console reads and writes no Secret through the API server. | [External clusters](external-clusters.md), reviewed on 2026-10-21 |
 | §2: a capability check never stands in for authorization. | Quarantine, removal and issuing a channel credential are written by the console's ServiceAccount after a `SelfSubjectAccessReview` says the person may delete the entry. Administrators cannot edit a fence the console wrote, so an edit cannot lift it. The exception reaches only the registry in the console's namespace. | [External clusters](external-clusters.md), reviewed on 2026-10-21 |
 | §7: no Console API writes RBAC. | Activating an enrollment creates a Role and a RoleBinding in the console's namespace, through the connection administrator's own client, that let the enrolled accounts `get` that one `ConsoleCluster`. `connection-admin` holds `create` on Roles and RoleBindings there, and the API server refuses a grant the administrator does not hold. | [Change what an agent allows](../hosted/external-clusters.md#change-what-an-agent-allows) |
 | §12: the channel secret stays on the agent's side. | `cluster enroll` makes the first credential on the target, as proposed. A rotation's credential is made by the console and shown once to the administrator, who hands it to the target's administrator. The console keeps its verifier only. | [Rotate the channel credential](../hosted/external-clusters.md#rotate-the-channel-credential) |
 | §10: structured audit on stdout. | One JSON line per action on stderr, with the message `audit`, beside the process log. | [README](../../README.md) |
 
-## Not built
+## Shared sessions and identity integration
 
-Each item below is proposed in #588 and decided no further. When one is
-built, it owes the acceptance gates #588 §20 sets for it.
-
-Phase 3, from #588 §15:
-
-- **OIDC through agents.** A console that signs people in with OIDC reaches
-  only its own cluster. #588 proposed mapping the provider's issuer and
-  subject to an administrator-approved Console account, which agents would
-  then impersonate as they do today. The decision of 2026-10-24 covers the
-  hosting cluster only, so this stays open.
-- **Native per-target credentials.** A person signs in to each target with a
-  credential that target's API server accepts, and nothing is impersonated.
-  Each such target has to trust the issuer. The mock-up's "Sign in to
-  prod-eu-1" belongs here; see [design departures](design-departures.md).
-- **A transport-only connector**, `ptah-console-connector`, for a target
-  whose API server the console cannot reach. It would carry end-to-end TLS
-  between the console and one fixed API server and hold no Kubernetes
-  credential, RBAC or impersonation. It serves native credentials only, and
-  is a different program from the agent, which does hold authority.
-
-Phase 4, from #588 §16:
-
-- **More than one replica.** Sessions, the decision ledger and each agent's
-  channel live in one process, so the chart refuses more than one replica and
-  rolls out with the Recreate strategy. #588 asks first for tested revocation
-  across replicas, protected shared session storage and channel ownership.
-  Sticky sessions alone are not enough.
-- **Federation and integrations**: more identity providers, automatic identity
-  sync, organization-wide policies, stored history and external audit sinks.
-  The audit stays one line per action on the process's output, for a log
-  collector to keep. The console sends no telemetry.
+[Multiple replicas](../hosted/replicas.md) share revocation and channel
+ownership through PostgreSQL. [Federation](../hosted/federation.md) enables
+more delegated providers, SCIM for approved bindings and organization policy.
+[Action audit](../hosted/audit.md) describes the external log stream and
+optional history with separate writer and reader roles.

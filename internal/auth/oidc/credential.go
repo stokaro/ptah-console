@@ -2,6 +2,7 @@ package oidc
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,7 +39,7 @@ var (
 // Signer runs sign-ins against one provider.
 type Signer struct {
 	provider *Provider
-	attempts *attempts
+	attempts attemptStore
 	now      func() time.Time
 }
 
@@ -56,8 +57,27 @@ func (s *Signer) Provider() *Provider { return s.provider }
 // Begin starts a sign-in. It returns where to send the browser and the state
 // the browser's own cookie has to carry back.
 func (s *Signer) Begin() (authURL, state string, err error) {
-	state, kept, err := s.attempts.begin()
+	return s.BeginContext(context.Background())
+}
+
+// BeginContext starts a provider flow and saves the single-use attempt.
+func (s *Signer) BeginContext(ctx context.Context) (authURL, state string, err error) {
+	return s.BeginForSession(ctx, [sha256.Size]byte{})
+}
+
+// BeginForSession remembers the existing browser session during the
+// redirect, when its SameSite=Strict cookie will not return.
+func (s *Signer) BeginForSession(ctx context.Context, previous [sha256.Size]byte) (authURL, state string, err error) {
+	state, err = random()
 	if err != nil {
+		return "", "", err
+	}
+	nonce, err := random()
+	if err != nil {
+		return "", "", err
+	}
+	kept := attempt{nonce: nonce, verifier: oauth2.GenerateVerifier(), started: s.now(), previous: previous}
+	if err := s.attempts.save(ctx, state, kept); err != nil {
 		return "", "", err
 	}
 	return s.provider.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(kept.verifier),
@@ -67,7 +87,7 @@ func (s *Signer) Begin() (authURL, state string, err error) {
 // Finish ends the attempt under state: it trades the code for tokens, with
 // the attempt's PKCE verifier, and checks the ID token and its nonce.
 func (s *Signer) Finish(ctx context.Context, state, code string) (*Credential, Identity, error) {
-	kept, err := s.attempts.take(state)
+	kept, err := s.attempts.take(ctx, state)
 	if err != nil {
 		return nil, Identity{}, err
 	}
@@ -89,7 +109,7 @@ func (s *Signer) Finish(ctx context.Context, state, code string) (*Credential, I
 	identity.Name = sanitized(identity.Name)
 	return &Credential{
 		provider: s.provider, subject: identity.Subject, now: s.now,
-		raw: raw, expiry: idToken.Expiry, refresh: token.RefreshToken,
+		raw: raw, expiry: idToken.Expiry, refresh: token.RefreshToken, previous: kept.previous,
 	}, identity, nil
 }
 
@@ -100,6 +120,7 @@ type Credential struct {
 	provider *Provider
 	subject  string
 	now      func() time.Time
+	previous [sha256.Size]byte
 
 	mu       sync.Mutex
 	raw      string
@@ -109,6 +130,9 @@ type Credential struct {
 	ended    error
 	onEnd    []func(error)
 }
+
+// PreviousSession is the existing session to revoke after successful sign-in.
+func (c *Credential) PreviousSession() [sha256.Size]byte { return c.previous }
 
 // OnEnd runs f once the credential ends, with why; at once if it already has.
 func (c *Credential) OnEnd(f func(error)) {

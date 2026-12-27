@@ -40,6 +40,7 @@ export const providerRefusals = [
   "provider",
   "state",
   "token",
+  "unmapped",
   "refused",
   "unavailable",
   "full",
@@ -65,8 +66,15 @@ export function Login({ refused }: LoginProps) {
   if (hosted === undefined) {
     return <Loading what="how this console signs in" />
   }
-  if (info.data?.signIn === SignIn.OIDC) {
-    return <ProviderSignIn provider={info.data.signInProvider} refused={refused} />
+  if (info.data?.signIn === SignIn.OIDC || info.data?.signIn === SignIn.OIDC_DELEGATED) {
+    return (
+      <ProviderSignIn
+        provider={info.data.signInProvider}
+        providers={info.data.signInProviders}
+        delegated={info.data.signIn === SignIn.OIDC_DELEGATED}
+        refused={refused}
+      />
+    )
   }
   if (hosted) {
     return <SignInForm />
@@ -91,6 +99,8 @@ function refusalText(refused: ProviderRefusal, provider: string) {
       return "That sign-in was started in another window, or it took longer than ten minutes. Start again."
     case "token":
       return `${provider}'s answer did not check out, so nobody was signed in.`
+    case "unmapped":
+      return "Your sign-in has no approved Console account. Ask the console administrator for access."
     case "refused":
       return `The API server does not accept ${provider}'s token for this console. It has to trust the issuer, with the console's client ID as an audience, and the token has to carry the claim it takes the username from, which may need a scope in oidc.extraScopes; ask the cluster's administrator.`
     case "unavailable":
@@ -105,7 +115,21 @@ function refusalText(refused: ProviderRefusal, provider: string) {
  * Connect provider. The button is a plain link: the browser goes to the
  * console's own page, which sends it on to the provider.
  */
-function ProviderSignIn({ provider, refused }: { provider: string; refused?: ProviderRefusal }) {
+function ProviderSignIn({
+  provider,
+  providers,
+  delegated,
+  refused,
+}: {
+  provider: string
+  providers: readonly { name: string; loginPath: string; target: string }[]
+  delegated: boolean
+  refused?: ProviderRefusal
+}) {
+  const choices =
+    providers.length > 0
+      ? providers
+      : [{ name: provider, loginPath: "/auth/oidc/login", target: "" }]
   return (
     <section
       aria-labelledby="sign-in-title"
@@ -115,20 +139,26 @@ function ProviderSignIn({ provider, refused }: { provider: string; refused?: Pro
         Sign in
       </h1>
       <p className="m-0 text-sm text-mute">
-        With {provider}. What you can see and do is what the API server lets the identity it maps
-        your sign-in to do.
+        {delegated
+          ? "Sign in with your identity provider to use your approved Console account."
+          : providers.length > 1
+            ? "Choose the cluster you want to sign in to."
+            : `With ${provider}. What you can see and do is what the API server lets the identity it maps your sign-in to do.`}
       </p>
       {refused ? (
         <p role="alert" className="m-0 text-sm text-red">
-          {refusalText(refused, provider)}
+          {refusalText(refused, providers.length > 1 ? "Your provider" : provider)}
         </p>
       ) : null}
-      <a
-        href="/auth/oidc/login"
-        className="inline-flex min-h-11 items-center justify-center rounded-xl bg-pri px-4 text-sm font-semibold text-onpri"
-      >
-        Sign in with {provider}
-      </a>
+      {choices.map(({ name, loginPath, target }) => (
+        <a
+          key={loginPath}
+          href={loginPath}
+          className="inline-flex min-h-11 items-center justify-center rounded-xl bg-pri px-4 text-sm font-semibold text-onpri"
+        >
+          {target ? `Sign in to ${target}` : `Sign in with ${name}`}
+        </a>
+      ))}
     </section>
   )
 }

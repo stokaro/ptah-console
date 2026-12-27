@@ -108,7 +108,7 @@ func TestASignInEndsWithThePersonsIDToken(t *testing.T) {
 	credential, identity, err := l.signer.Finish(t.Context(), returned, code)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(identity, qt.DeepEquals, oidc.Identity{Subject: "subject-alex", Name: "Alex Morgan"})
+	c.Assert(identity, qt.DeepEquals, oidc.Identity{Issuer: l.issuer.URL(), Subject: "subject-alex", Name: "Alex Morgan"})
 	token, err := credential.Token(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Count(token, "."), qt.Equals, 2)

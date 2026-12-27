@@ -41,6 +41,25 @@ builds:
       - -X github.com/stokaro/ptah-console/internal/buildinfo.version=v{{ .Version }}
       - -X github.com/stokaro/ptah-console/internal/buildinfo.commit={{ .FullCommit }}
 
+  - id: ptah-console-connector
+    main: ./cmd/ptah-console-connector
+    binary: ptah-console-connector
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      - -s -w
+
   # The agent runs only as its image, in a Linux cluster: no archive.
   - id: ptah-console-agent
     main: ./cmd/ptah-console-agent
@@ -63,7 +82,7 @@ builds:
 
 archives:
   - id: ptah-console
-    ids: [ptah-console]
+    ids: [ptah-console, ptah-console-connector]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -84,7 +103,7 @@ sboms:
 # serve the same digest. The workflow signs in to both before this runs.
 dockers_v2:
   - id: ptah-console
-    ids: [ptah-console]
+    ids: [ptah-console, ptah-console-connector]
     images:
       - "{{ .Env.IMAGE }}"
       - "{{ .Env.MIRROR_IMAGE }}"

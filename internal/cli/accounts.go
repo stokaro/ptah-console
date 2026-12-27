@@ -113,7 +113,7 @@ func newConfig(stdout io.Writer) *cobra.Command {
 		Long: "validate reads the configuration and the passwords file the way the server does, and\n" +
 			"reports every problem in them. For a valid pair it prints the Kubernetes username\n" +
 			"each account acts as, which is what RBAC bindings name. A configuration with oidc has\n" +
-			"no passwords file; validate then says what the API server has to trust.",
+			"no passwords file; validate then describes how the console uses the provider.",
 		Args: exactArgs(0),
 		RunE: func(*cobra.Command, []string) error {
 			if configPath == "" {
@@ -123,13 +123,19 @@ func newConfig(stdout io.Writer) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if config.OIDC != nil {
+			if config.OIDC != nil && !config.OIDC.Delegated {
 				_, err := fmt.Fprintf(stdout, "Valid for installation %s, in namespaces %s.\n"+
 					"People sign in with %s. The API server has to trust issuer %s with audience %s;\n"+
 					"RBAC bindings name the usernames and groups it maps the tokens to.\n",
 					config.InstallationID, strings.Join(config.Namespaces, ", "),
 					cmp.Or(config.OIDC.DisplayName, config.OIDC.IssuerURL), config.OIDC.IssuerURL, config.OIDC.ClientID)
 				return err
+			}
+			if config.OIDC != nil {
+				if _, err := fmt.Fprintf(stdout, "People sign in with %s and use an approved Console account.\n",
+					cmp.Or(config.OIDC.DisplayName, config.OIDC.IssuerURL)); err != nil {
+					return err
+				}
 			}
 			if _, err := fmt.Fprintf(stdout, "Valid for installation %s, in namespaces %s.\nThe accounts act as:\n",
 				config.InstallationID, strings.Join(config.Namespaces, ", ")); err != nil {
