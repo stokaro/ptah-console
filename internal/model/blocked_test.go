@@ -440,16 +440,20 @@ func TestARefusalThatLiftedIsNotSaidAfterTheNextClaimFails(t *testing.T) {
 
 func TestMigrationClaimFailureNeedsAttention(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
+	const refused = "Git source refused: the repository could not be read"
+	failure := consolev1.AttentionKind_ATTENTION_KIND_FAILED
+	tests := []struct {
 		name       string
 		reason     string
 		generation int64
-		failed     bool
+		kinds      []consolev1.AttentionKind
+		messages   []string
 	}{
-		{name: "refused Git source", reason: "OperationFailed", generation: 1, failed: true},
+		{name: "refused Git source", reason: "OperationFailed", generation: 1, kinds: []consolev1.AttentionKind{failure}, messages: []string{refused}},
 		{name: "another reason", reason: "NoPendingMigrations", generation: 1},
 		{name: "an older spec", reason: "OperationFailed", generation: 0},
-	} {
+	}
+	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
@@ -458,18 +462,16 @@ func TestMigrationClaimFailureNeedsAttention(t *testing.T) {
 			migration.Status.ActiveOperation = nil
 			progressing := condition("Progressing", metav1.ConditionFalse, test.reason)
 			progressing.ObservedGeneration = test.generation
-			progressing.Message = "Git source refused: the repository could not be read"
+			progressing.Message = refused
 			setConditions(&migration.Status.Conditions, condition("Ready", metav1.ConditionFalse, "OperationFailed"), progressing)
 
 			attention := model.Migration(migration).GetAttention()
-			want := make([]consolev1.AttentionKind, 0)
-			if test.failed {
-				want = append(want, consolev1.AttentionKind_ATTENTION_KIND_FAILED)
+			var messages []string
+			for _, item := range attention {
+				messages = append(messages, item.GetReason())
 			}
-			c.Assert(kinds(attention), qt.DeepEquals, want)
-			if test.failed {
-				c.Assert(attention[0].GetReason(), qt.Equals, progressing.Message)
-			}
+			c.Assert(kinds(attention), qt.DeepEquals, append([]consolev1.AttentionKind{}, test.kinds...))
+			c.Assert(messages, qt.DeepEquals, test.messages)
 		})
 	}
 }
