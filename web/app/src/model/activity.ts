@@ -139,7 +139,11 @@ function fromJournal(
         type: "plan" as const,
         tone: (entry.destructive ? "warn" : "off") as Tone,
         title: entry.destructive ? "Destructive plan published" : "Plan published",
-        details: [...plan, plural(entry.statements, "statement")],
+        details: [
+          ...plan,
+          plural(entry.statements, "statement"),
+          ...(entry.replaced ? [`Replaced plan ${entry.replaced}`] : []),
+        ],
       }
     case "ApprovalAccepted":
       if (entry.approvalUid && approvalUids.has(entry.approvalUid)) {

@@ -34,7 +34,7 @@ func TestTheJournalIsCarriedAsTheOperatorKeptIt(t *testing.T) {
 	schema.Status.Journal = &operatorv1alpha1.LifecycleJournal{
 		CoveredSince: at(0),
 		Entries: []operatorv1alpha1.JournalEntry{
-			{Type: operatorv1alpha1.JournalPlanPublished, At: at(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true},
+			{Type: operatorv1alpha1.JournalPlanPublished, At: at(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true, Replaced: "ptah-plan-old"},
 			{Type: operatorv1alpha1.JournalApprovalAccepted, At: at(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice", ApprovalUID: "uid-a"},
 			{Type: operatorv1alpha1.JournalApplyFinished, At: at(4), StartedAt: &started, Plan: "ptah-plan-a", Outcome: operatorv1alpha1.JournalSucceeded},
 			{Type: operatorv1alpha1.JournalVerified, At: at(5), Plan: "ptah-plan-a", Outcome: operatorv1alpha1.JournalInSync},
@@ -47,7 +47,7 @@ func TestTheJournalIsCarriedAsTheOperatorKeptIt(t *testing.T) {
 	c.Assert(got, qt.CmpEquals(protocmp.Transform()), &consolev1.Journal{
 		CoveredSince: pb(0),
 		Entries: []*consolev1.JournalEntry{
-			{Type: "PlanPublished", At: pb(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true},
+			{Type: "PlanPublished", At: pb(1), Plan: "ptah-plan-a", Statements: 3, Destructive: true, Replaced: "ptah-plan-old"},
 			{Type: "ApprovalAccepted", At: pb(2), Plan: "ptah-plan-a", Approval: "approve-a", Approver: "alice", ApprovalUid: "uid-a"},
 			{Type: "ApplyFinished", At: pb(4), StartedAt: pb(3), Plan: "ptah-plan-a", Outcome: "Succeeded"},
 			{Type: "Verified", At: pb(5), Plan: "ptah-plan-a", Outcome: "InSync"},

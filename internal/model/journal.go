@@ -7,9 +7,8 @@ import (
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
 )
 
-// journal carries the lifecycle journal the operator keeps in status, in the
-// operator's order. It sends the fields the console shows. Other provenance
-// and execution detail are tracked in #176 and #181.
+// journal carries the lifecycle journal in the order the operator keeps it,
+// with the fields the console displays.
 func journal(kept *operatorv1alpha1.LifecycleJournal) *consolev1.Journal {
 	if kept == nil {
 		return nil
@@ -27,6 +26,7 @@ func journal(kept *operatorv1alpha1.LifecycleJournal) *consolev1.Journal {
 			LastAt:          timestamp(entry.LastAt),
 			Count:           entry.Count,
 			Plan:            entry.Plan,
+			Replaced:        entry.Replaced,
 			Statements:      entry.Statements,
 			Destructive:     entry.Destructive,
 			Approval:        entry.Approval,

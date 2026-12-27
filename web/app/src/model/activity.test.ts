@@ -80,6 +80,19 @@ describe("The activity of a schema's journal", () => {
     expect(entries[3].details).toEqual(["Plan ptah-plan-a", "3 statements"])
   })
 
+  it("names the plan the journal says a new plan replaced", () => {
+    const [entry] = activity(
+      [
+        schema("storefront", [
+          { type: "PlanPublished", at: at(1), plan: "new-plan", replaced: "old-plan" },
+        ]),
+      ],
+      []
+    )
+
+    expect(entry.details).toContain("Replaced plan old-plan")
+  })
+
   it("lets a decision the console reads stand for the acceptance it led to", () => {
     const entries = activity([storefront], [approval("approve-a", "alice", 2)])
 
