@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,7 +72,8 @@ func (d *Directory) guard(next http.HandlerFunc) http.Handler {
 }
 
 func (d *Directory) list(w http.ResponseWriter, r *http.Request) {
-	filter := r.URL.Query().Get("filter")
+	query := r.URL.Query()
+	filter := query.Get("filter")
 	var field, value string
 	if filter != "" {
 		comparison, quoted, found := strings.Cut(filter, " eq ")
@@ -82,22 +84,10 @@ func (d *Directory) list(w http.ResponseWriter, r *http.Request) {
 		}
 		field, value = comparison, parsed
 	}
-	start, maximum := 1, 100
-	if raw := r.URL.Query().Get("startIndex"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 {
-			problem(w, http.StatusBadRequest, "invalidValue", "startIndex must be a positive integer")
-			return
-		}
-		start = parsed
-	}
-	if raw := r.URL.Query().Get("count"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 0 {
-			problem(w, http.StatusBadRequest, "invalidValue", "count must be a nonnegative integer")
-			return
-		}
-		maximum = min(parsed, maximum)
+	start, maximum, err := pagination(query)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalidValue", err.Error())
+		return
 	}
 	rows, err := d.db.QueryContext(r.Context(), `
 		SELECT directory.id, directory.enabled
@@ -132,6 +122,25 @@ func (d *Directory) list(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]any{
 		"schemas": []string{listSchema}, "totalResults": len(users), "startIndex": start, "itemsPerPage": len(page), "Resources": page,
 	})
+}
+
+func pagination(query url.Values) (start, count int, err error) {
+	start, count = 1, 100
+	if raw := query.Get("startIndex"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			return 0, 0, errors.New("startIndex must be a positive integer")
+		}
+		start = parsed
+	}
+	if raw := query.Get("count"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 0 {
+			return 0, 0, errors.New("count must be a nonnegative integer")
+		}
+		count = min(parsed, count)
+	}
+	return start, count, nil
 }
 
 func (d *Directory) get(w http.ResponseWriter, r *http.Request) {
@@ -194,29 +203,29 @@ func (d *Directory) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operation := patch.Operations[0]
-	active, ok := patchActive(operation.Path, operation.Value)
-	if !ok {
+	active := patchActive(operation.Path, operation.Value)
+	if active == nil {
 		problem(w, http.StatusBadRequest, "mutability", "the provisioner can only replace active with a boolean")
 		return
 	}
-	d.update(w, r, "update", active)
+	d.update(w, r, "update", *active)
 }
 
-func patchActive(path string, value json.RawMessage) (bool, bool) {
+func patchActive(path string, value json.RawMessage) *bool {
 	if path == "" {
 		var attributes map[string]json.RawMessage
 		if err := json.Unmarshal(value, &attributes); err != nil || len(attributes) != 1 {
-			return false, false
+			return nil
 		}
 		for name, raw := range attributes {
 			path, value = name, raw
 		}
 	}
 	var active *bool
-	if !strings.EqualFold(path, "active") || json.Unmarshal(value, &active) != nil || active == nil {
-		return false, false
+	if !strings.EqualFold(path, "active") || json.Unmarshal(value, &active) != nil {
+		return nil
 	}
-	return *active, true
+	return active
 }
 
 func (d *Directory) replace(w http.ResponseWriter, r *http.Request) {

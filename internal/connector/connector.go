@@ -52,13 +52,9 @@ func IssueCredential() (secret, verifier string, err error) {
 // Run opens an outbound channel and accepts stream invitations for the
 // configured API server. It never accepts a destination from the console.
 func Run(ctx context.Context, options Options) error {
-	console, err := url.Parse(options.ConsoleURL)
-	if err != nil || console.Scheme != "https" || console.Hostname() == "" || console.User != nil ||
-		console.RawQuery != "" || console.ForceQuery || console.Fragment != "" || (console.Path != "" && console.Path != "/") {
-		return errors.New("connector: the console URL must be an HTTPS origin")
-	}
-	if !targetID.MatchString(options.TargetID) {
-		return errors.New("connector: target ID must be a DNS label")
+	address, err := channelAddress(options.ConsoleURL, options.TargetID)
+	if err != nil {
+		return err
 	}
 	host, port, err := net.SplitHostPort(options.APIAddress)
 	if err != nil || host == "" || !validPort(port) {
@@ -85,7 +81,6 @@ func Run(ctx context.Context, options Options) error {
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	address := "https://" + console.Host + ChannelPath(options.TargetID)
 	for ctx.Err() == nil {
 		secret, err := credential(options.Credential)
 		if err == nil {
@@ -105,6 +100,18 @@ func Run(ctx context.Context, options Options) error {
 		timer.Stop()
 	}
 	return nil
+}
+
+func channelAddress(origin, target string) (string, error) {
+	console, err := url.Parse(origin)
+	if err != nil || console.Scheme != "https" || console.Hostname() == "" || console.User != nil ||
+		console.RawQuery != "" || console.ForceQuery || console.Fragment != "" || (console.Path != "" && console.Path != "/") {
+		return "", errors.New("connector: the console URL must be an HTTPS origin")
+	}
+	if !targetID.MatchString(target) {
+		return "", errors.New("connector: target ID must be a DNS label")
+	}
+	return "https://" + console.Host + ChannelPath(target), nil
 }
 
 func validPort(port string) bool {
@@ -142,13 +149,18 @@ func credential(path string) (string, error) {
 
 func connectChannel(ctx context.Context, client *http.Client, address, destination, secret string) error {
 	setup, cancelSetup := context.WithTimeout(ctx, ticketLifetime)
-	socket, _, err := websocket.Dial(setup, address, &websocket.DialOptions{
+	socket, response, err := websocket.Dial(setup, address, &websocket.DialOptions{
 		HTTPClient:   client,
 		HTTPHeader:   http.Header{"Authorization": {"Bearer " + secret}},
 		Subprotocols: []string{channelProtocol},
 	})
 	cancelSetup()
 	if err != nil {
+		if response != nil {
+			// A refused upgrade can contain arbitrary server headers.
+			_ = response.Body.Close()
+			return fmt.Errorf("connector: console refused the channel (%d)", response.StatusCode)
+		}
 		return err
 	}
 	if socket.Subprotocol() != channelProtocol {

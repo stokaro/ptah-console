@@ -19,6 +19,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -149,40 +150,16 @@ func Run(ctx context.Context, options Options) error {
 	if err := options.configurationProblem(config); err != nil {
 		return err
 	}
-	if options.SessionDatabaseFile != "" {
-		db, err := postgres.Open(ctx, options.SessionDatabaseFile)
-		if err != nil {
-			return fmt.Errorf("open shared sessions: %w", err)
-		}
-		defer func() { _ = db.Close() }()
-		options.stateDB = db
-		options.stateSeal, err = postgres.LoadSeal(options.SessionKeyFile)
-		if err != nil {
-			return fmt.Errorf("open shared sessions: %w", err)
-		}
-		revision, err := configRevision(config, passwords)
-		if err != nil {
-			return err
-		}
-		options.sessionStore, err = session.NewPostgresStore(ctx, db, config.InstallationID,
-			options.SessionGeneration, revision+":"+options.stateSeal.KeyID(), session.Options{})
-		if err != nil {
-			return fmt.Errorf("open shared sessions: %w", err)
-		}
+	closeAudit, err := options.openAudit(ctx, config.InstallationID)
+	if err != nil {
+		return err
 	}
-	if options.AuditDatabaseFile != "" {
-		db, err := postgres.Open(ctx, options.AuditDatabaseFile)
-		if err != nil {
-			return fmt.Errorf("open audit history: %w", err)
-		}
-		defer func() { _ = db.Close() }()
-		history, err := audit.NewHistory(ctx, db, config.InstallationID, options.Logger)
-		if err != nil {
-			return err
-		}
-		options.Audit = options.Audit.WithHistory(history)
-		go history.Run(ctx)
+	defer func() { cancel(); closeAudit() }()
+	closeState, err := options.openSharedState(ctx, config, passwords)
+	if err != nil {
+		return err
 	}
+	defer func() { cancel(); closeState() }()
 	if config.SCIM != nil {
 		options.directory, err = scim.New(ctx, options.stateDB, config, options.SessionGeneration, options.Audit, options.Logger)
 		if err != nil {
@@ -205,11 +182,7 @@ func Run(ctx context.Context, options Options) error {
 	if agentListener != nil {
 		defer func() { _ = agentListener.listener.Close() }()
 	}
-	hasConnectors := false
-	for _, target := range config.NativeTargets {
-		hasConnectors = hasConnectors || target.Connector != nil
-	}
-	peer, err := options.listenForPeers(agentListener, config.InstallationID, hasConnectors)
+	peer, err := options.listenForPeers(agentListener, config)
 	if err != nil {
 		return err
 	}
@@ -221,34 +194,42 @@ func Run(ctx context.Context, options Options) error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", options.Listen)
+	return options.serveBrowser(ctx, config, kubeConfig, browser, agentListener, peer)
+}
+
+func (o Options) serveBrowser(ctx context.Context, config *accounts.Config, kubeConfig *rest.Config,
+	browser *browserSide, agentListener *agents, peer *peerListener,
+) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	listener, err := net.Listen("tcp", o.Listen)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", options.Listen, err)
+		return fmt.Errorf("listen on %s: %w", o.Listen, err)
 	}
-	if options.Listening != nil {
-		options.Listening(listener.Addr())
+	if o.Listening != nil {
+		o.Listening(listener.Addr())
 	}
 	go browser.store.Run(ctx, time.Minute)
-	served := server.Serve(ctx, server.NewHTTPServer(browser.handler, browser.tls, options.Logger), []net.Listener{listener})
+	served := server.Serve(ctx, server.NewHTTPServer(browser.handler, browser.tls, o.Logger), []net.Listener{listener})
 	peersServed := make(<-chan error)
 	if peer != nil {
 		peersServed = server.Serve(ctx, peer.server, []net.Listener{peer.listener})
 	}
 	agentsServed := make(<-chan error)
 	if agentListener != nil {
-		if agentsServed, err = agentListener.serve(ctx, kubeConfig, config.Registry.Namespace, options.Now, options.Logger); err != nil {
+		if agentsServed, err = agentListener.serve(ctx, kubeConfig, config.Registry.Namespace, o.Now, o.Logger); err != nil {
 			return err
 		}
-		if options.AgentListening != nil {
-			options.AgentListening(agentListener.listener.Addr())
+		if o.AgentListening != nil {
+			o.AgentListening(agentListener.listener.Addr())
 		}
-		fmt.Fprintf(options.Stdout, "Agents of external clusters dial %s\n", agentListener.listener.Addr())
+		fmt.Fprintf(o.Stdout, "Agents of external clusters dial %s\n", agentListener.listener.Addr())
 	}
 	transport := "HTTPS"
 	if browser.tls == nil {
 		transport = "HTTP behind a proxy that terminates TLS"
 	}
-	fmt.Fprintf(options.Stdout, "Ptah Console for installation %s serves %s on %s, over %s\n",
+	fmt.Fprintf(o.Stdout, "Ptah Console for installation %s serves %s on %s, over %s\n",
 		config.InstallationID, browser.origin, listener.Addr(), transport)
 	select {
 	case err := <-served:
@@ -262,6 +243,50 @@ func Run(ctx context.Context, options Options) error {
 		<-served
 		return err
 	}
+}
+
+func (o *Options) openAudit(ctx context.Context, installation string) (func(), error) {
+	if o.AuditDatabaseFile == "" {
+		return func() {}, nil
+	}
+	db, err := postgres.Open(ctx, o.AuditDatabaseFile)
+	if err != nil {
+		return nil, fmt.Errorf("open audit history: %w", err)
+	}
+	history, err := audit.NewHistory(ctx, db, installation, o.Logger)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	o.Audit = o.Audit.WithHistory(history)
+	go history.Run(ctx)
+	return func() { _ = db.Close() }, nil
+}
+
+func (o *Options) openSharedState(ctx context.Context, config *accounts.Config, passwords *accounts.Passwords) (func(), error) {
+	if o.SessionDatabaseFile == "" {
+		return func() {}, nil
+	}
+	revision, err := configRevision(config, passwords)
+	if err != nil {
+		return nil, err
+	}
+	seal, err := postgres.LoadSeal(o.SessionKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("open shared sessions: %w", err)
+	}
+	db, err := postgres.Open(ctx, o.SessionDatabaseFile)
+	if err != nil {
+		return nil, fmt.Errorf("open shared sessions: %w", err)
+	}
+	store, err := session.NewPostgresStore(ctx, db, config.InstallationID,
+		o.SessionGeneration, revision+":"+seal.KeyID(), session.Options{})
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open shared sessions: %w", err)
+	}
+	o.stateDB, o.stateSeal, o.sessionStore = db, seal, store
+	return func() { _ = db.Close() }, nil
 }
 
 // defaults fills what the caller left out.
@@ -357,7 +382,7 @@ func (o Options) browser(ctx context.Context, config *accounts.Config, passwords
 		store = session.NewStore(session.Options{})
 	}
 	cookies := session.Cookies{Secure: true}
-	sessions, info, pages, err := o.accountSignIn(ctx, config, passwords, store, cookies, factory, displayNames, origin)
+	signIn, err := o.accountSignIn(ctx, config, passwords, store, cookies, factory, displayNames, origin)
 	if err != nil {
 		return nil, err
 	}
@@ -402,15 +427,15 @@ func (o Options) browser(ctx context.Context, config *accounts.Config, passwords
 	}
 	handler, err := server.New(server.Options{
 		Mode:         consolev1.Mode_MODE_HOSTED,
-		Info:         info,
+		Info:         signIn.info,
 		ReadOnly:     o.ReadOnly,
 		Assets:       o.Assets,
 		Origins:      []string{origin},
 		Logger:       o.Logger,
 		Interceptors: interceptors,
-		Pages:        pages,
+		Pages:        signIn.pages,
 		Services: []func(*connect.Server){func(rpc *connect.Server) {
-			api.Register(rpc, sessions, factory, scope, o.Audit)
+			api.Register(rpc, signIn.sessions, factory, scope, o.Audit)
 			if connections != nil {
 				consolev1connect.RegisterConnectionServiceHandler(rpc, connections)
 			}
@@ -422,43 +447,49 @@ func (o Options) browser(ctx context.Context, config *accounts.Config, passwords
 	return &browserSide{handler: handler, store: store, tls: tlsConfig, origin: origin}, nil
 }
 
+type browserSignIn struct {
+	sessions *api.Session
+	info     api.InfoFacts
+	pages    map[string]http.Handler
+}
+
 // accountSignIn chooses how a person proves they can use an existing Console
 // account. Kubernetes clients and routing are the same for either method.
 func (o Options) accountSignIn(ctx context.Context, config *accounts.Config, passwords *accounts.Passwords, store session.Repository,
 	cookies session.Cookies, factory *kube.HostedFactory, displayNames map[string]string, origin string,
-) (*api.Session, api.InfoFacts, map[string]http.Handler, error) {
+) (browserSignIn, error) {
 	facts := api.SessionFacts{Mode: consolev1.Mode_MODE_HOSTED, SignIn: consolev1.SignIn_SIGN_IN_ACCOUNTS, ReadOnly: o.ReadOnly}
 	addresses := clientaddr.New(config.Proxies())
 	if config.OIDC != nil {
 		provider, err := o.oidcProvider(ctx, config.OIDC, origin)
 		if err != nil {
-			return nil, api.InfoFacts{}, nil, err
+			return browserSignIn{}, err
 		}
 		facts.SignIn = consolev1.SignIn_SIGN_IN_OIDC_DELEGATED
 		pages, choices, err := o.delegatedPages(ctx, config, provider, store, cookies, origin, addresses)
 		if err != nil {
-			return nil, api.InfoFacts{}, nil, err
+			return browserSignIn{}, err
 		}
 		if o.directory != nil {
-			for pattern, handler := range o.directory.Pages() {
-				pages[pattern] = handler
-			}
+			maps.Copy(pages, o.directory.Pages())
 		}
 		sessions := api.NewOIDCSession(store, cookies, provider.Name(), func(p kube.Principal) string {
 			return displayNames[p.AccountID]
 		}, factory, facts, o.Audit)
-		return sessions, api.InfoFacts{SignIn: facts.SignIn, SignInProvider: provider.Name(), SignInProviders: choices}, pages, nil
+		return browserSignIn{
+			sessions: sessions, info: api.InfoFacts{SignIn: facts.SignIn, SignInProvider: provider.Name(), SignInProviders: choices}, pages: pages,
+		}, nil
 	}
 	verifier, err := signin.New(signin.Options{
 		Config: config, Passwords: passwords, Now: o.Now, PerLogin: o.PerLogin, PerAddress: o.PerAddress,
 	})
 	if err != nil {
-		return nil, api.InfoFacts{}, nil, err
+		return browserSignIn{}, err
 	}
 	sessions := api.NewHostedSession(store, cookies, api.HostedAccounts{
 		Verifier: verifier, Generation: o.generation(), DisplayNames: displayNames, Addresses: addresses,
 	}, factory, facts, o.Audit)
-	return sessions, api.InfoFacts{SignIn: facts.SignIn}, nil, nil
+	return browserSignIn{sessions: sessions, info: api.InfoFacts{SignIn: facts.SignIn}}, nil
 }
 
 func (o Options) delegatedPages(ctx context.Context, config *accounts.Config, primary *oidc.Provider, store session.Repository,

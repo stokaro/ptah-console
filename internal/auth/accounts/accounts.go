@@ -327,24 +327,7 @@ func (c *Config) problems() []string {
 	if problem := publicURLProblem(c.PublicURL); problem != "" {
 		add("publicURL", "%s", problem)
 	}
-	if len(c.Namespaces) == 0 {
-		add("namespaces", "names no namespace; the console shows only the namespaces listed here")
-	}
-	if len(c.Namespaces) > maxNamespaces {
-		add("namespaces", "lists more than %d namespaces, the most the console reads", maxNamespaces)
-	}
-	seenNamespaces := make(map[string]int)
-	for i, namespace := range c.Namespaces {
-		field := fmt.Sprintf("namespaces[%d]", i)
-		if !label.MatchString(namespace) {
-			add(field, labelRule)
-		}
-		if first, seen := seenNamespaces[namespace]; seen {
-			add(field, "repeats namespaces[%d]", first)
-			continue
-		}
-		seenNamespaces[namespace] = i
-	}
+	problems = append(problems, namespaceProblems(c.Namespaces)...)
 	switch {
 	case c.OIDC != nil && !c.OIDC.Delegated && len(c.Accounts) > 0:
 		add("accounts", "a configuration with oidc signs people in through the provider and lists no account")
@@ -369,6 +352,29 @@ func (c *Config) problems() []string {
 	problems = append(problems, c.policyProblems()...)
 	problems = append(problems, c.scimProblems()...)
 	return append(problems, accountProblems(c.Accounts)...)
+}
+
+func namespaceProblems(namespaces []string) []string {
+	var problems []string
+	if len(namespaces) == 0 {
+		problems = append(problems, "namespaces: names no namespace; the console shows only the namespaces listed here")
+	}
+	if len(namespaces) > maxNamespaces {
+		problems = append(problems, fmt.Sprintf("namespaces: lists more than %d namespaces, the most the console reads", maxNamespaces))
+	}
+	seen := make(map[string]int)
+	for i, namespace := range namespaces {
+		field := fmt.Sprintf("namespaces[%d]", i)
+		if !label.MatchString(namespace) {
+			problems = append(problems, field+": "+labelRule)
+		}
+		if first, duplicate := seen[namespace]; duplicate {
+			problems = append(problems, fmt.Sprintf("%s: repeats namespaces[%d]", field, first))
+			continue
+		}
+		seen[namespace] = i
+	}
+	return problems
 }
 
 func (c *Config) scimProblems() []string {
@@ -454,7 +460,7 @@ func (c *Config) nativeTargetProblems() []string {
 	if len(c.NativeTargets) > 16 {
 		return []string{"nativeTargets: lists more than 16 targets"}
 	}
-	ids := map[string]bool{}
+	ids := make(map[string]bool)
 	audiences := map[string]bool{c.OIDC.ClientID: true}
 	var problems []string
 	for i, target := range c.NativeTargets {
@@ -482,15 +488,22 @@ func (c *Config) nativeTargetProblems() []string {
 		for _, problem := range target.Provider.ClientConfig().problems() {
 			problems = append(problems, field+".provider"+strings.TrimPrefix(problem, "oidc"))
 		}
-		if target.Connector != nil {
-			decoded, err := hex.DecodeString(target.Connector.CredentialSHA256)
-			if err != nil || len(decoded) != 32 {
-				problems = append(problems, field+".connector.credentialSHA256: must be a SHA-256 verifier in hex")
-			}
-			if target.Connector.ExpiresAt.IsZero() {
-				problems = append(problems, field+".connector.expiresAt: needs a credential expiry")
-			}
-		}
+		problems = append(problems, target.Connector.problems(field+".connector")...)
+	}
+	return problems
+}
+
+func (c *Connector) problems(field string) []string {
+	if c == nil {
+		return nil
+	}
+	var problems []string
+	decoded, err := hex.DecodeString(c.CredentialSHA256)
+	if err != nil || len(decoded) != 32 {
+		problems = append(problems, field+".credentialSHA256: must be a SHA-256 verifier in hex")
+	}
+	if c.ExpiresAt.IsZero() {
+		problems = append(problems, field+".expiresAt: needs a credential expiry")
 	}
 	return problems
 }

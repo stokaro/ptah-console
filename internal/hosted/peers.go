@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/stokaro/ptah-console/internal/agentlink"
+	"github.com/stokaro/ptah-console/internal/auth/accounts"
 	"github.com/stokaro/ptah-console/internal/server"
 )
 
@@ -20,7 +22,8 @@ type peerListener struct {
 	peers    *agentlink.Peers
 }
 
-func (o Options) listenForPeers(agents *agents, installation string, hasConnectors bool) (*peerListener, error) {
+func (o Options) listenForPeers(agents *agents, config *accounts.Config) (*peerListener, error) {
+	hasConnectors := slices.ContainsFunc(config.NativeTargets, func(target accounts.NativeTarget) bool { return target.Connector != nil })
 	if o.stateDB == nil || (agents == nil && !hasConnectors) {
 		return nil, nil
 	}
@@ -39,7 +42,7 @@ func (o Options) listenForPeers(agents *agents, installation string, hasConnecto
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, errors.New("the console peer CA holds no PEM certificate")
 	}
-	peers, err := agentlink.NewPeers(o.stateDB, installation, o.SessionGeneration, o.PeerAddress, o.PeerPort, &tls.Config{
+	peers, err := agentlink.NewPeers(o.stateDB, config.InstallationID, o.SessionGeneration, o.PeerAddress, o.PeerPort, &tls.Config{
 		MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: o.PeerServerName, Certificates: []tls.Certificate{cert},
 	})
 	if err != nil {

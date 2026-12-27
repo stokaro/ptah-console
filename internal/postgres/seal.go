@@ -51,7 +51,7 @@ func (s *Seal) KeyID() string { return s.keyID }
 
 // Encrypt protects plaintext and binds it to scope.
 func (s *Seal) Encrypt(plaintext, scope []byte) []byte {
-	return s.cipher.Seal(nil, nil, plaintext, scope)
+	return s.cipher.Seal(nil, nil, plaintext, scope) // #nosec G407 -- NewGCMWithRandomNonce generates the nonce and requires nil here.
 }
 
 // Decrypt verifies the scope and returns the plaintext.

@@ -86,12 +86,12 @@ func testLink(t *testing.T) testMux {
 	return testMux{client: client, server: server}
 }
 
-func testStreams(t *testing.T, link testMux) (*yamux.Stream, *yamux.Stream) {
+func testStreams(t *testing.T, link testMux) (opens, accepts *yamux.Stream) {
 	t.Helper()
 	c := qt.New(t)
 	opens, err := link.client.OpenStream()
 	c.Assert(err, qt.IsNil)
-	accepts, err := link.server.AcceptStreamWithContext(t.Context())
+	accepts, err = link.server.AcceptStreamWithContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() {
 		_ = opens.Close()

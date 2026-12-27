@@ -20,8 +20,8 @@ type Bearer interface {
 // OIDCTargets picks the factory for the target bound to a verified session.
 type OIDCTargets map[string]*OIDCFactory
 
-func (targets OIDCTargets) For(principal Principal) (*Client, error) {
-	target, ok := targets[principal.Context]
+func (t OIDCTargets) For(principal Principal) (*Client, error) {
+	target, ok := t[principal.Context]
 	if !ok {
 		return nil, errors.New("kube: the sign-in's API server is no longer configured")
 	}

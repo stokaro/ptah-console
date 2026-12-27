@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -124,7 +125,7 @@ func (s *oidcSignIn) begin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(oidc.AttemptLifetime / time.Second),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, authorization, http.StatusFound)
+	http.Redirect(w, r, authorization, http.StatusFound) // #nosec G710 -- the destination comes from the configured provider's verified HTTPS metadata.
 }
 
 func (s *oidcSignIn) finish(w http.ResponseWriter, r *http.Request) {
@@ -430,9 +431,7 @@ func (o Options) nativePages(ctx context.Context, config *accounts.Config, origi
 				o.peers.RegisterConnector(target.ID, hub.DialOwned)
 			}
 			cluster.Dial = hub.DialContext
-			for pattern, handler := range hub.Pages(target.ID) {
-				pages[pattern] = handler
-			}
+			maps.Copy(pages, hub.Pages(target.ID))
 		}
 		factory, err := kube.NewTargetOIDCFactory(cluster, connection, o.generation())
 		if err != nil {
