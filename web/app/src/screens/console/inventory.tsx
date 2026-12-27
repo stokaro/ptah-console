@@ -12,8 +12,11 @@ import {
   type KindRow,
 } from "../../model/inventory"
 
-function objects(count: number) {
-  return `${count} ${count === 1 ? "object" : "objects"}`
+function counted(objects: number, features: number) {
+  const ordinary = `${objects} ${objects === 1 ? "object" : "objects"}`
+  return features > 0
+    ? `${ordinary} and ${features} feature ${features === 1 ? "entry" : "entries"}`
+    : ordinary
 }
 
 /** The kinds one side holds, with how many of each. */
@@ -125,6 +128,11 @@ function ComparisonBars({ rows, name }: { rows: KindRow[]; name: string }) {
  * on both, and what the findings about its objects say.
  */
 function kindParts(row: KindRow) {
+  if (row.feature) {
+    return [...row.notes.map((note) => `${note.count} ${note.phrase}`), row.severity].filter(
+      Boolean
+    )
+  }
   if (row.matched === undefined) {
     return ["its counts and its findings disagree"]
   }
@@ -156,7 +164,9 @@ function DriftList({ rows, others }: { rows: KindRow[]; others: DriftFinding[] }
           {differing.map((row) => (
             <li key={row.kind} className="flex items-start gap-2 border-b border-line py-1">
               <StatusGlyph
-                tone={row.matched === undefined ? "unk" : differenceTone(row.severity)}
+                tone={
+                  !row.feature && row.matched === undefined ? "unk" : differenceTone(row.severity)
+                }
                 size={20}
               />
               <span className="flex flex-col">
@@ -382,12 +392,15 @@ export function InventoryCards({ target, name }: { target?: Target; name: string
     <>
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Desired state">
-          <span className="text-xs text-mute">{objects(totals.desired)} counted in the schema</span>
+          <span className="text-xs text-mute">
+            {counted(totals.objects.desired, totals.features.desired)} counted in the schema
+          </span>
           <CountList label="Objects declared in the schema" rows={rows} side="desired" />
         </Card>
         <Card title="Observed state">
           <span className="text-xs text-mute">
-            {objects(totals.observed)} counted in the database, in the compared scope
+            {counted(totals.objects.observed, totals.features.observed)} counted in the database, in
+            the compared scope
           </span>
           <CountList label="Objects found in the database" rows={rows} side="observed" />
         </Card>
@@ -397,8 +410,8 @@ export function InventoryCards({ target, name }: { target?: Target; name: string
           <span className="text-xs text-mute">
             Counted by the operator&apos;s last comparison. Columns and enum values are counted only
             in the tables and enum types both sides hold. An object the comparison withheld as
-            undecided is counted on neither side, and objects a feature owner compares, such as
-            PostgreSQL extensions, are not counted.
+            undecided is counted on neither side. Feature kinds, such as PostgreSQL extensions,
+            appear when the comparison counts them.
           </span>
         </Card>
       </div>
@@ -409,8 +422,8 @@ export function InventoryCards({ target, name }: { target?: Target; name: string
         </Card>
         <Card title="Schema profile">
           <span className="text-xs text-mute">
-            How many of the objects each kind declares the database holds, changed or not. Object
-            drift says what changed.
+            How many declared objects the database holds for kinds with known coverage. Feature
+            findings report changes without counting how many objects match.
           </span>
           <CoverageRadar rows={rows} name={name} />
         </Card>

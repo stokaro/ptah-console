@@ -1,3 +1,4 @@
+import { create } from "@bufbuild/protobuf"
 import { timestampFromDate } from "@bufbuild/protobuf/wkt"
 import { screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -5,7 +6,7 @@ import { axe } from "jest-axe"
 import { describe, expect, it } from "vitest"
 
 import { Evidence } from "../../gen/ptah/console/v1/diagnostics_pb"
-import { Answer, StageState } from "../../gen/ptah/console/v1/resources_pb"
+import { Answer, JournalSchema, StageState } from "../../gen/ptah/console/v1/resources_pb"
 import { minutesAgo, renderConsole, syncedMigration, waitingSchema } from "../../test/console"
 
 const applying = () =>
@@ -174,30 +175,19 @@ describe("Execution and diagnosis", () => {
   it("counts what failed over the period the journal covers, and says that period", async () => {
     const failing = syncedMigration((migration) => {
       migration.phase = "Failed"
-      migration.journal = {
-        $typeName: "ptah.console.v1.Journal",
+      migration.journal = create(JournalSchema, {
         coveredSince: timestampFromDate(new Date("2026-10-01T00:00:00Z")),
         entries: [
           {
-            $typeName: "ptah.console.v1.JournalEntry",
             type: "OperationFailed",
             at: minutesAgo(90),
             lastAt: minutesAgo(60),
             count: 3,
-            plan: "",
-            statements: 0,
-            destructive: false,
-            approval: "",
-            approver: "",
-            outcome: "",
             operation: "History",
             reason: "TargetUnavailable",
-            appliedVersions: 0,
-            acknowledgment: "",
-            acknowledgedBy: "",
           },
         ],
-      }
+      })
     })
     renderConsole("/console/migrations/application/billing/execution", {
       schemas: [],

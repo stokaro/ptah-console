@@ -26,6 +26,32 @@ var historyBlockers = map[string]string{
 	string(operatorv1alpha1.ReasonHistoryAhead):      "The database records a migration the artifact does not carry.",
 }
 
+func migrationRun(run *operatorv1alpha1.MigrationRunStatus) *consolev1.MigrationRun {
+	out := &consolev1.MigrationRun{
+		Outcome: string(run.Outcome), JobName: run.JobName, JobUid: string(run.JobUID),
+		StartedAt: timestamp(&run.StartedAt), FinishedAt: timestamp(run.FinishedAt),
+		AppliedVersions: run.AppliedVersions, Message: run.Message, Failure: runFailure(run.Failure),
+		OperationId: run.OperationID, PlanFingerprint: run.PlanFingerprint,
+		TargetIdentityDigest: run.TargetIdentityDigest, TargetIdentityReported: run.TargetIdentityDigest != "",
+		ExecutionBindingId: run.ExecutionBindingID,
+		ArtifactDigest:     run.ArtifactDigest, Source: planSource(run.Source),
+	}
+	if plan := run.PlanRef; plan != nil {
+		out.PlanName, out.PlanUid = plan.Name, string(plan.UID)
+	}
+	if recorded := run.Authorization; recorded != nil {
+		authorization := &consolev1.MigrationRunAuthorization{Kind: string(recorded.Kind), ApprovedAt: timestamp(recorded.ApprovedAt)}
+		if approval := recorded.ApprovalRef; approval != nil {
+			authorization.ApprovalName, authorization.ApprovalUid = approval.Name, string(approval.UID)
+		}
+		if approver := recorded.Approver; approver != nil {
+			authorization.Approver = approver.Username
+		}
+		out.Authorization = authorization
+	}
+	return out
+}
+
 // Migration turns a PtahMigration into the console's message.
 func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 	status := migration.Status
@@ -63,12 +89,7 @@ func Migration(migration *operatorv1alpha1.PtahMigration) *consolev1.Migration {
 		out.PlanName, out.PlanUid = plan.Name, string(plan.UID)
 	}
 	if run := status.LastRun; run != nil {
-		out.LastRun = &consolev1.MigrationRun{
-			Outcome: string(run.Outcome), JobName: run.JobName, JobUid: string(run.JobUID),
-			StartedAt: timestamp(&run.StartedAt), FinishedAt: timestamp(run.FinishedAt),
-			AppliedVersions: run.AppliedVersions, Message: run.Message,
-			Failure: runFailure(run.Failure), ArtifactDigest: run.ArtifactDigest, Source: planSource(run.Source),
-		}
+		out.LastRun = migrationRun(run)
 	}
 	if run := status.UnresolvedRun; run != nil {
 		out.UnresolvedRun = &consolev1.UnresolvedRun{

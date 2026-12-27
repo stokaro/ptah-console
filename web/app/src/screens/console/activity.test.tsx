@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest"
 import { Code, ConnectError } from "@connectrpc/connect"
 
 import { DecisionKind, DecisionSchema, DecisionState } from "../../gen/ptah/console/v1/decisions_pb"
-import { Access } from "../../gen/ptah/console/v1/resources_pb"
+import { Access, JournalSchema } from "../../gen/ptah/console/v1/resources_pb"
 import { renderConsole, syncedMigration, waitingSchema } from "../../test/console"
 
 const minutesAgo = (minutes: number) => timestampFromDate(new Date(Date.now() - minutes * 60_000))
@@ -19,45 +19,27 @@ function journaled() {
   const anchor = Date.now()
   const minutesAgo = (minutes: number) => timestampFromDate(new Date(anchor - minutes * 60_000))
   return waitingSchema((schema) => {
-    schema.journal = {
-      $typeName: "ptah.console.v1.Journal",
+    schema.journal = create(JournalSchema, {
       coveredSince: minutesAgo(3 * 24 * 60),
-      entries: [],
-    }
-    schema.journal.entries = [
-      { type: "PlanPublished", at: minutesAgo(50), plan: "ptah-plan-a", statements: 2 },
-      {
-        type: "ApplyFinished",
-        at: minutesAgo(40),
-        startedAt: minutesAgo(41),
-        plan: "ptah-plan-a",
-        outcome: "Succeeded",
-      },
-      { type: "Verified", at: minutesAgo(39), plan: "ptah-plan-a", outcome: "InSync" },
-      {
-        type: "OperationFailed",
-        at: minutesAgo(2 * 24 * 60),
-        operation: "Observe",
-        reason: "DatabaseUnreachable",
-      },
-    ].map((entry) => ({ $typeName: "ptah.console.v1.JournalEntry", ...emptyEntry, ...entry }))
+      entries: [
+        { type: "PlanPublished", at: minutesAgo(50), plan: "ptah-plan-a", statements: 2 },
+        {
+          type: "ApplyFinished",
+          at: minutesAgo(40),
+          startedAt: minutesAgo(41),
+          plan: "ptah-plan-a",
+          outcome: "Succeeded",
+        },
+        { type: "Verified", at: minutesAgo(39), plan: "ptah-plan-a", outcome: "InSync" },
+        {
+          type: "OperationFailed",
+          at: minutesAgo(2 * 24 * 60),
+          operation: "Observe",
+          reason: "DatabaseUnreachable",
+        },
+      ],
+    })
   })
-}
-
-const emptyEntry = {
-  type: "",
-  count: 0,
-  plan: "",
-  statements: 0,
-  destructive: false,
-  approval: "",
-  approver: "",
-  outcome: "",
-  operation: "",
-  reason: "",
-  appliedVersions: 0,
-  acknowledgment: "",
-  acknowledgedBy: "",
 }
 
 const approved = create(DecisionSchema, {

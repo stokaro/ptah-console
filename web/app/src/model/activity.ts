@@ -106,6 +106,17 @@ const verifications: Record<string, { tone: Tone; title: string }> = {
   Unknown: { tone: "unk", title: "Proof given up: what the Apply did is unknown" },
 }
 
+// The operator keeps at most 512 Unicode characters. A name at the limit
+// could be a prefix of several people, so it is display text only. A listed
+// decision still supplies the full identity for the person filter.
+function journalPerson(value: string) {
+  const atLimit = Array.from(value).length === 512
+  return {
+    who: atLimit ? undefined : value || undefined,
+    details: atLimit ? ["The journal may have shortened this name."] : [],
+  }
+}
+
 /**
  * A journal entry as the feed reads it. An acceptance or an acknowledgment a
  * listed decision already stands for returns nothing: the decision says who
@@ -115,7 +126,8 @@ function fromJournal(
   resource: ResourceView,
   entry: JournalEntry,
   index: number,
-  decided: Set<string>
+  approvalUids: Set<string>,
+  acknowledged: Set<string>
 ) {
   const at = date(entry.at)
   if (!at) {
@@ -131,6 +143,15 @@ function fromJournal(
   const started = date(entry.startedAt)
   const durationMs = started ? at.getTime() - started.getTime() : undefined
   const plan = entry.plan ? [`Plan ${entry.plan}`] : []
+  const identity = [
+    ...(entry.operationId
+      ? [`${resource.kind === "migration" ? "Run" : "Apply"} ${entry.operationId}`]
+      : []),
+    ...(entry.planUid ? [`Plan UID ${entry.planUid}`] : []),
+    ...(entry.approvalUid ? [`Approval UID ${entry.approvalUid}`] : []),
+    ...(entry.jobName ? [`Job ${entry.jobName}`] : []),
+    ...(entry.jobUid ? [`Job UID ${entry.jobUid}`] : []),
+  ]
   switch (entry.type) {
     case "PlanPublished":
       return {
@@ -138,20 +159,33 @@ function fromJournal(
         type: "plan" as const,
         tone: (entry.destructive ? "warn" : "off") as Tone,
         title: entry.destructive ? "Destructive plan published" : "Plan published",
-        details: [...plan, plural(entry.statements, "statement")],
+        details: [
+          ...plan,
+          plural(entry.statements, "statement"),
+          ...(entry.replaced ? [`Replaced plan ${entry.replaced}`] : []),
+        ],
       }
-    case "ApprovalAccepted":
-      if (decided.has(`${resource.namespace}/${entry.approval}`)) {
+    case "ApprovalAccepted": {
+      if (entry.approvalUid && approvalUids.has(entry.approvalUid)) {
         return undefined
       }
+      const person = journalPerson(entry.approver)
       return {
         ...base,
         type: "approval" as const,
         tone: "ok" as Tone,
         title: entry.approver ? `Approval by ${entry.approver} accepted` : "Approval accepted",
-        who: entry.approver || undefined,
-        details: [...plan, `Approval ${entry.approval}`],
+        who: person.who,
+        details: [
+          ...plan,
+          ...(entry.approval ? [`Approval ${entry.approval}`] : []),
+          ...(entry.approvalUid
+            ? [`Approval UID ${entry.approvalUid}`]
+            : ["Approval identity was not recorded."]),
+          ...person.details,
+        ],
       }
+    }
     case "ApplyFinished":
       return {
         ...base,
@@ -161,6 +195,7 @@ function fromJournal(
         durationMs,
         details: [
           ...plan,
+          ...identity,
           ...(entry.outcome === "Succeeded"
             ? []
             : [
@@ -178,27 +213,42 @@ function fromJournal(
         type: "verification" as const,
         tone: verdict.tone,
         title: verdict.title,
-        details: plan,
+        details: [...plan, ...identity],
       }
     }
     case "RunFinished": {
       const run = runs[entry.outcome] ?? runs.Unknown
+      const unresolved = resource.migration?.unresolvedRun
+      const needsAcknowledgment = Boolean(
+        entry.operationId && unresolved?.operationId === entry.operationId
+      )
       return {
         ...base,
         type: "apply" as const,
         tone: run.tone,
-        title: run.title(entry),
+        title:
+          needsAcknowledgment && entry.outcome === "Unknown"
+            ? "Run outcome unknown · unresolved"
+            : run.title(entry),
         durationMs,
         details: [
           plural(entry.appliedVersions, "version") + " applied",
           ...(entry.failure ? [`Stopped at ${stoppedAt(entry)}`] : []),
+          ...plan,
+          ...identity,
+          ...(needsAcknowledgment
+            ? [
+                "Read the database's migration history, then acknowledge this run on the migration page.",
+              ]
+            : []),
         ],
       }
     }
-    case "RunAcknowledged":
-      if (decided.has(`${resource.namespace}/${entry.acknowledgment}`)) {
+    case "RunAcknowledged": {
+      if (acknowledged.has(`${resource.namespace}/${entry.acknowledgment}`)) {
         return undefined
       }
+      const person = journalPerson(entry.acknowledgedBy)
       return {
         ...base,
         type: "acknowledgment" as const,
@@ -206,9 +256,10 @@ function fromJournal(
         title: entry.acknowledgedBy
           ? `Run acknowledged by ${entry.acknowledgedBy}`
           : "Run acknowledged",
-        who: entry.acknowledgedBy || undefined,
-        details: [`Acknowledgment ${entry.acknowledgment}`],
+        who: person.who,
+        details: [`Acknowledgment ${entry.acknowledgment}`, ...identity, ...person.details],
       }
+    }
     case "OperationFailed": {
       const last = date(entry.lastAt)
       const times = entry.count > 1 ? `, ${entry.count} times in a row` : ""
@@ -301,24 +352,28 @@ export function activity(
   decisions: Decision[],
   events: ObjectEvent[] = []
 ): ActivityEntry[] {
-  const decided = new Set(
-    decisions.filter((d) => d.ref).map((d) => `${d.ref!.namespace}/${d.ref!.name}`)
-  )
   const entries: ActivityEntry[] = []
+  const approvalUids = new Set<string>()
+  const acknowledged = new Set<string>()
+  for (const decision of decisions) {
+    const read = fromDecision(decision)
+    if (read && decision.ref) {
+      entries.push(read)
+      if (read.type === "acknowledgment") {
+        acknowledged.add(`${decision.ref.namespace}/${decision.ref.name}`)
+      } else if (decision.ref.uid) {
+        approvalUids.add(decision.ref.uid)
+      }
+    }
+  }
   for (const resource of resources) {
     const journal = resource.schema?.journal ?? resource.migration?.journal
     journal?.entries.forEach((entry, index) => {
-      const read = fromJournal(resource, entry, index, decided)
+      const read = fromJournal(resource, entry, index, approvalUids, acknowledged)
       if (read) {
         entries.push(read)
       }
     })
-  }
-  for (const decision of decisions) {
-    const read = fromDecision(decision)
-    if (read) {
-      entries.push(read)
-    }
   }
   events.forEach((event, index) => {
     const read = fromEvent(event, index)

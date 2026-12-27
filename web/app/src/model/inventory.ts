@@ -3,32 +3,29 @@ import type { DriftFinding, Target } from "../gen/ptah/console/v1/resources_pb"
 import { worseSeverity } from "./drift"
 
 /** One kind of object as the last observation counted it on both sides. */
-export interface KindRow {
-  /** The stem of the kind's drift categories, such as rls_policies. */
+interface InventoryKind {
+  /** The drift category stem or the namespaced feature kind. */
   kind: string
   label: string
   desired: number
   observed: number
-  /** Declared and not in the database: the kind's _added findings. */
-  onlyDesired: number
-  /** In the database and not declared: the kind's _removed findings. */
-  onlyObserved: number
-  /** Changed on both sides: the kind's _modified findings, where it has them. */
-  modified: number
-  /**
-   * The findings that describe objects of the kind without moving its
-   * counts, each with a phrase to follow its count: "2 renamed".
-   */
   notes: { category: string; count: number; phrase: string }[]
   /** The most severe of all its findings, or empty when the kind has none. */
   severity: string
-  /**
-   * The objects both sides hold. The counts and the findings come from one
-   * comparison, so desired less the additions equals observed less the
-   * removals; a pair that disagrees leaves it unknown rather than guessed.
-   */
-  matched?: number
 }
+
+export type KindRow = InventoryKind &
+  (
+    | { feature: true }
+    | {
+        feature?: false
+        onlyDesired: number
+        onlyObserved: number
+        modified: number
+        /** The objects both sides hold, when the counts agree with the findings. */
+        matched?: number
+      }
+  )
 
 // The findings a kind owns: its stem and one of these.
 const ownSuffixes = ["_added", "_removed", "_modified"] as const
@@ -56,11 +53,31 @@ const labels: Record<string, string> = {
   enum_values: "Enum values",
   role_memberships: "Role memberships",
   materialized_views: "Materialized views",
+  "ptah.run/pgextension/extension-change": "PostgreSQL extensions",
+  "ptah.run/pgpolicy/policy-change": "PostgreSQL row security policies",
+  "ptah.run/pgpolicy/table-state-change": "PostgreSQL table security settings",
+  "ptah.run/pgdefaultprivilege/default-privilege": "PostgreSQL default privileges",
 }
 
-/** A kind's stem in words: rls_policies reads "RLS policies". */
+const featurePhrases: Record<string, (count: number) => string> = {
+  feature_changes: (count) => (count === 1 ? "change" : "changes"),
+  feature_access_narrowed: () => "with narrower access",
+  feature_access_unchanged: () => "with unchanged access",
+  feature_access_unknown: () => "with unknown access impact",
+  feature_access_widened: () => "with wider access",
+}
+
+function featureFinding(category: string) {
+  const delimiter = category.indexOf(":")
+  const type = category.slice(0, delimiter)
+  const kind = category.slice(delimiter + 1)
+  const phrase = Object.hasOwn(featurePhrases, type) ? featurePhrases[type] : undefined
+  return delimiter > 0 && kind.includes("/") && phrase ? { kind, phrase } : undefined
+}
+
+/** A kind's name in words, such as "RLS policies". */
 export function kindLabel(kind: string) {
-  const words = labels[kind] ?? kind.replaceAll("_", " ")
+  const words = labels[kind] ?? kind.slice(kind.lastIndexOf("/") + 1).replace(/[-_]/g, " ")
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
@@ -71,6 +88,30 @@ export function kindLabel(kind: string) {
 export function inventoryRows(target: Target | undefined): KindRow[] {
   const findings = new Map((target?.driftFindings ?? []).map((f) => [f.category, f]))
   return (target?.inventory ?? []).map((entry) => {
+    if (entry.kind.includes("/")) {
+      const notes = []
+      let severity = ""
+      for (const finding of target?.driftFindings ?? []) {
+        const feature = featureFinding(finding.category)
+        if (feature?.kind === entry.kind) {
+          notes.push({
+            category: finding.category,
+            count: finding.count,
+            phrase: feature.phrase(finding.count),
+          })
+          severity = worseSeverity(severity, finding.severity)
+        }
+      }
+      return {
+        kind: entry.kind,
+        label: kindLabel(entry.kind),
+        desired: entry.desired,
+        observed: entry.observed,
+        feature: true,
+        notes,
+        severity,
+      }
+    }
     const [added, removed, changed] = ownSuffixes.map((suffix) =>
       findings.get(`${entry.kind}${suffix}`)
     )
@@ -105,15 +146,14 @@ export function inventoryRows(target: Target | undefined): KindRow[] {
 
 /**
  * The findings that belong to no kind of the inventory, in the operator's
- * order: comments, reference data rows, objects withheld as undecided, a
- * feature owner's objects, which are not counted at all, and any category
- * this console does not place.
+ * order, including comments, reference data rows and uncounted feature kinds.
  */
 export function otherFindings(target: Target | undefined): DriftFinding[] {
   const kinds = new Set((target?.inventory ?? []).map((entry) => entry.kind))
   return (target?.driftFindings ?? []).filter(
     (finding) =>
       !kinds.has(describing[finding.category]?.kind ?? "") &&
+      !kinds.has(featureFinding(finding.category)?.kind ?? "") &&
       !ownSuffixes.some(
         (suffix) =>
           finding.category.endsWith(suffix) && kinds.has(finding.category.slice(0, -suffix.length))
@@ -123,6 +163,9 @@ export function otherFindings(target: Target | undefined): DriftFinding[] {
 
 /** Whether a kind has a finding of its own or one about its objects, or counts that disagree. */
 export function differs(row: KindRow): boolean {
+  if (row.feature) {
+    return row.notes.length > 0
+  }
   return (
     row.matched === undefined ||
     row.onlyDesired + row.onlyObserved + row.modified > 0 ||
@@ -136,7 +179,7 @@ export function differs(row: KindRow): boolean {
  * that 100% means every one.
  */
 export function coverage(row: KindRow): { share: number; percent: number } | undefined {
-  if (row.matched === undefined || row.desired === 0) {
+  if (row.feature || row.matched === undefined || row.desired === 0) {
     return undefined
   }
   return {
@@ -145,22 +188,23 @@ export function coverage(row: KindRow): { share: number; percent: number } | und
   }
 }
 
-/** The totals over every kind: what the schema declares and what the database holds. */
+/** Counts for built-in kinds and for kinds counted by feature owners. */
 export function inventoryTotals(rows: KindRow[]) {
-  return rows.reduce(
-    (total, row) => ({
-      desired: total.desired + row.desired,
-      observed: total.observed + row.observed,
-    }),
-    { desired: 0, observed: 0 }
-  )
+  const objects = { desired: 0, observed: 0 }
+  const features = { desired: 0, observed: 0 }
+  for (const row of rows) {
+    const total = row.feature ? features : objects
+    total.desired += row.desired
+    total.observed += row.observed
+  }
+  return { objects, features }
 }
 
 /** The kinds a coverage profile can draw: those that declare something and whose coverage is known. */
 export function profileRows(rows: KindRow[]) {
   return rows.flatMap((row) => {
     const covered = coverage(row)
-    return covered === undefined ? [] : [{ row, ...covered }]
+    return row.feature || covered === undefined ? [] : [{ row, ...covered }]
   })
 }
 

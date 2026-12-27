@@ -142,6 +142,41 @@ describe("Migration detail", () => {
     expect(run).not.toHaveTextContent("Stopped at")
   })
 
+  it("shows the run's identity and points an unknown outcome to acknowledgment", async () => {
+    const migration = syncedMigration((m) => {
+      m.lastRun = create(MigrationRunSchema, {
+        outcome: "Unknown",
+        operationId: "run-a",
+        planName: "billing-plan",
+        planUid: "plan-a",
+        jobUid: "job-a",
+        authorization: {
+          kind: "Approval",
+          approvalName: "approval-a",
+          approvalUid: "uid-a",
+          approver: "alice",
+        },
+      })
+      m.unresolvedRun = {
+        $typeName: "ptah.console.v1.UnresolvedRun",
+        outcome: "Unknown",
+        operationId: "run-a",
+        jobName: "billing-run",
+        jobUid: "job-a",
+        planName: "billing-plan",
+        planUid: "plan-a",
+      }
+    })
+    renderConsole("/console/migrations/application/billing", { migrations: [migration] })
+
+    const run = await screen.findByRole("region", { name: "Last run" })
+    expect(run).toHaveTextContent("Outcome unknown")
+    expect(run).toHaveTextContent("then acknowledge this run")
+    expect(run).toHaveTextContent("The run did not report a database identity.")
+    expect(run).toHaveTextContent("Plan UIDplan-a")
+    expect(run).toHaveTextContent("Approval UIDuid-a")
+  })
+
   it("offers to acknowledge an unresolved run, and only where it may", async () => {
     const user = userEvent.setup()
     const unresolved = syncedMigration((m) => {

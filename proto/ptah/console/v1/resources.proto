@@ -305,8 +305,8 @@ message SecretProviderClassObject {
 }
 
 // ObjectCount counts one kind of object on both sides of an observation. The
-// kind is the stem of its drift categories: tables for tables_added and
-// tables_removed.
+// kind is a drift category stem such as tables or a namespaced feature kind
+// such as ptah.run/pgextension/extension-change.
 message ObjectCount {
   string kind = 1;
   int32 desired = 2;
@@ -402,7 +402,8 @@ message Schema {
 
 // Journal is the bounded record of a resource's lifecycle the operator keeps
 // in status.journal: significant events only, at most 64 of them, none more
-// than 30 days older than the newest.
+// than 30 days older than the newest, except for the outstanding plan and
+// its approval.
 message Journal {
   // From when the journal is complete. An event before it may be missing.
   google.protobuf.Timestamp covered_since = 1;
@@ -439,6 +440,14 @@ message JournalEntry {
   RunFailure failure = 15;
   string acknowledgment = 16;
   string acknowledged_by = 17;
+  // The UID identifying the approval, when the operator recorded it.
+  string approval_uid = 18;
+  // The earlier plan this PlanPublished entry took the place of.
+  string replaced = 19;
+  string operation_id = 20;
+  string plan_uid = 21;
+  string job_name = 22;
+  string job_uid = 23;
 }
 
 // RunFailure is where a migration run stopped. It carries no engine message:
@@ -583,8 +592,24 @@ message MigrationRun {
   string message = 7;
   // Where a failed or partial run stopped.
   RunFailure failure = 8;
+  string operation_id = 9;
+  string plan_name = 10;
+  string plan_uid = 11;
+  string plan_fingerprint = 12;
+  string target_identity_digest = 13;
+  bool target_identity_reported = 14;
+  string execution_binding_id = 15;
+  MigrationRunAuthorization authorization = 16;
   string artifact_digest = 20;
   PlanSource source = 21;
+}
+
+message MigrationRunAuthorization {
+  string kind = 1;
+  string approval_name = 2;
+  string approval_uid = 3;
+  string approver = 4;
+  google.protobuf.Timestamp approved_at = 5;
 }
 
 message UnresolvedRun {
