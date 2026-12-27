@@ -285,6 +285,25 @@ func TestAPolicyRefusalIsNotDatedByApprovalRequired(t *testing.T) {
 	c.Assert(attention[0].GetSince(), qt.IsNil)
 }
 
+func TestAPolicyRefusalIsDatedByTheLatestPublicationOfItsPlan(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	schema := heldByPolicy()
+	earlier := metav1.NewTime(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
+	published := metav1.NewTime(earlier.Add(time.Hour))
+	later := metav1.NewTime(published.Add(time.Minute))
+	schema.Status.Journal = &operatorv1alpha1.LifecycleJournal{Entries: []operatorv1alpha1.JournalEntry{
+		{Type: operatorv1alpha1.JournalPlanPublished, At: earlier, Plan: schema.Status.Plan.Name},
+		{Type: operatorv1alpha1.JournalPlanPublished, At: published, Plan: schema.Status.Plan.Name},
+		{Type: operatorv1alpha1.JournalPlanPublished, At: later, Plan: "another-plan"},
+	}}
+
+	attention := model.Schema(schema).GetAttention()
+
+	c.Assert(kinds(attention), qt.DeepEquals, []consolev1.AttentionKind{blockedKind})
+	c.Assert(attention[0].GetSince().AsTime(), qt.Equals, published.Time)
+}
+
 // blockedMigration is a migration with Blocked true for a reason, as every
 // site that blocks one writes it: Ready and Progressing false for the same
 // reason (migrationBlocked, migrationRealmBlocked and the history harvest).
@@ -436,6 +455,44 @@ func TestARefusalThatLiftedIsNotSaidAfterTheNextClaimFails(t *testing.T) {
 	got := kinds(model.Migration(migration).GetAttention())
 
 	c.Assert(contains(got, blockedKind), qt.IsFalse, qt.Commentf("attention: %v", got))
+}
+
+func TestMigrationClaimFailureNeedsAttention(t *testing.T) {
+	t.Parallel()
+	const refused = "Git source refused: the repository could not be read"
+	failure := consolev1.AttentionKind_ATTENTION_KIND_FAILED
+	tests := []struct {
+		name       string
+		reason     string
+		generation int64
+		kinds      []consolev1.AttentionKind
+		messages   []string
+	}{
+		{name: "refused Git source", reason: "OperationFailed", generation: 1, kinds: []consolev1.AttentionKind{failure}, messages: []string{refused}},
+		{name: "another reason", reason: "NoPendingMigrations", generation: 1},
+		{name: "an older spec", reason: "OperationFailed", generation: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			migration := realmRefusalLifted()
+			migration.Status.Phase = operatorv1alpha1.MigrationPhaseFailed
+			migration.Status.ActiveOperation = nil
+			progressing := condition("Progressing", metav1.ConditionFalse, test.reason)
+			progressing.ObservedGeneration = test.generation
+			progressing.Message = refused
+			setConditions(&migration.Status.Conditions, condition("Ready", metav1.ConditionFalse, "OperationFailed"), progressing)
+
+			attention := model.Migration(migration).GetAttention()
+			var messages []string
+			for _, item := range attention {
+				messages = append(messages, item.GetReason())
+			}
+			c.Assert(kinds(attention), qt.DeepEquals, append(make([]consolev1.AttentionKind, 0, len(test.kinds)), test.kinds...))
+			c.Assert(messages, qt.DeepEquals, test.messages)
+		})
+	}
 }
 
 // A migration that was blocked and is not any more is not blocked, whatever
@@ -656,6 +713,33 @@ func TestOnlyAMovedTargetStopsTheProofForAPerson(t *testing.T) {
 
 			c.Assert(kinds(out.GetAttention()), qt.DeepEquals, test.want)
 			c.Assert(out.GetStages()[4].GetDetail(), qt.Equals, "")
+		})
+	}
+}
+
+func TestApproveStageExplainsTheDestructivePolicyHold(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		generation int64
+		detail     string
+	}{
+		{name: "current policy", generation: 1, detail: "The destructive-change policy blocks the plan."},
+		{name: "older policy", generation: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			schema := heldByPolicy()
+			schema.Generation = test.generation
+			readAgain(schema, operatorv1alpha1.OperationResolve, operatorv1alpha1.PhaseResolving)
+
+			out := model.Schema(schema)
+			approve := out.GetStages()[2]
+
+			c.Assert(approve.GetName(), qt.Equals, "Approve")
+			c.Assert(approve.GetDetail(), qt.Equals, test.detail)
 		})
 	}
 }

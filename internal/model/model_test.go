@@ -142,6 +142,23 @@ func TestASchemaOutcomeIsUnknownUntilTheProofIsRead(t *testing.T) {
 	}
 }
 
+func TestUnknownOutcomeIsDatedByTheApply(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ended := metav1.NewTime(time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC))
+	observed := metav1.NewTime(ended.Add(5 * time.Minute))
+	applying := condition("Applying", metav1.ConditionFalse, "OutcomeUnknown")
+	applying.LastTransitionTime = ended
+	failure := condition("ReconciliationFailed", metav1.ConditionFalse, "Succeeded")
+	failure.LastTransitionTime = observed
+	schema := pendingProof(operatorv1alpha1.PendingObservationOutcomeUnknown, schemaWith(applying, failure))
+
+	attention := model.Schema(schema).GetAttention()
+
+	c.Assert(kinds(attention), qt.DeepEquals, []consolev1.AttentionKind{consolev1.AttentionKind_ATTENTION_KIND_OUTCOME_UNKNOWN})
+	c.Assert(attention[0].GetSince().AsTime(), qt.Equals, ended.Time)
+}
+
 // Once the proof's Plan is consumed the record is gone, and what holds the
 // schema is whatever that Plan published.
 func TestASchemaOutcomeTheProofReadSettledIsNotUnknown(t *testing.T) {
@@ -397,6 +414,14 @@ func schemaWith(conditions ...metav1.Condition) *operatorv1alpha1.PtahSchema {
 	return schema
 }
 
+func recordedSchemaPlan() *operatorv1alpha1.PtahSchema {
+	schema := schemaWith(condition("InSync", metav1.ConditionFalse, "ScopedChanges"),
+		condition("ApprovalRequired", metav1.ConditionFalse, "ApplyDisabled"))
+	schema.Spec.Policy.Apply = operatorv1alpha1.ApplyPolicyNever
+	schema.Status.Plan = &operatorv1alpha1.CurrentPlanStatus{Name: "storefront-plan"}
+	return schema
+}
+
 // Each kind of attention is shown for the state it names and not for the
 // state next to it that looks alike.
 func TestEachSchemaAttentionKindRefusesItsLookAlike(t *testing.T) {
@@ -482,10 +507,20 @@ func TestEachSchemaAttentionKindRefusesItsLookAlike(t *testing.T) {
 			kind:   consolev1.AttentionKind_ATTENTION_KIND_SUSPENDED,
 		},
 		{
-			name: "drift under apply: Never",
+			name:   "drift under apply: Never",
+			schema: recordedSchemaPlan(),
+			kind:   consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+		},
+		{
+			name:   "drift under apply: Never while resolving again",
+			schema: readAgain(recordedSchemaPlan(), operatorv1alpha1.OperationResolve, operatorv1alpha1.PhaseResolving),
+			kind:   consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+		},
+		{
+			name: "drift recorded for a plan the operator removed",
 			schema: schemaWith(condition("InSync", metav1.ConditionFalse, "ScopedChanges"),
 				condition("ApprovalRequired", metav1.ConditionFalse, "ApplyDisabled")),
-			kind: consolev1.AttentionKind_ATTENTION_KIND_DRIFT, shown: true,
+			kind: consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
 		},
 		{
 			name: "drift a plan is waiting to fix",

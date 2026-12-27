@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	operatorv1alpha1 "github.com/stokaro/ptah-operator/api/v1alpha1"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	consolev1 "github.com/stokaro/ptah-console/internal/gen/ptah/console/v1"
@@ -175,7 +176,7 @@ func schemaStages(schema *operatorv1alpha1.PtahSchema, c conditions) []*consolev
 	return []*consolev1.Stage{
 		schemaResolve(schema, c),
 		schemaPlan(status, c, inSync),
-		schemaApprove(status, c, inSync),
+		schemaApprove(status, c, inSync, destructivePlanHeld(schema, c)),
 		schemaApply(status, c, inSync, outcomeUnknown(schema, c)),
 		schemaVerify(status, c, inSync, proofTargetMoved(schema, c), schema.Spec.Target),
 	}
@@ -237,9 +238,11 @@ func statements(count int32) string {
 	return fmt.Sprintf("%d statements", count)
 }
 
-func schemaApprove(status operatorv1alpha1.PtahSchemaStatus, c conditions, inSync bool) *consolev1.Stage {
+func schemaApprove(status operatorv1alpha1.PtahSchemaStatus, c conditions, inSync, held bool) *consolev1.Stage {
 	reason := c.reason(operatorv1alpha1.ConditionApprovalRequired)
 	switch {
+	case held:
+		return stage(StageApprove, consolev1.StageState_STAGE_STATE_WAITING, destructivePlanHold)
 	case status.Plan != nil && status.Plan.Approval != nil:
 		return stage(StageApprove, consolev1.StageState_STAGE_STATE_DONE, "approved by "+status.Plan.Approval.Approver.Username)
 	case c.is(operatorv1alpha1.ConditionApprovalRequired, metav1.ConditionTrue):
@@ -332,6 +335,8 @@ func proofTargetMoved(schema *operatorv1alpha1.PtahSchema, c conditions) bool {
 		c.reason(operatorv1alpha1.ConditionReconciliationFailed) == string(operatorv1alpha1.ReasonTargetIdentityChanged)
 }
 
+const destructivePlanHold = "The destructive-change policy blocks the plan."
+
 // destructivePlanHeld says whether the destructive-change policy holds the
 // published plan. PtahSchema publishes no Blocked condition, so this reads the
 // refusal where the operator writes it and decides it (policyHolds in its
@@ -400,13 +405,11 @@ func schemaAttention(schema *operatorv1alpha1.PtahSchema, c conditions) []*conso
 	}
 	switch reason := c.reason(operatorv1alpha1.ConditionPlanReady); {
 	case destructivePlanHeld(schema, c):
-		// No Since: ApprovalRequired keeps the transition time of the False it
-		// replaced, often the Satisfied of an earlier Apply, so it can date the
-		// refusal days early (issue 186).
 		out = append(out, &consolev1.Attention{
 			Kind:     consolev1.AttentionKind_ATTENTION_KIND_BLOCKED,
-			Reason:   "The destructive-change policy blocks the plan.",
+			Reason:   destructivePlanHold,
 			NextStep: schemaBlockedNext(string(operatorv1alpha1.ReasonDestructiveChangesDisabled)),
+			Since:    planPublishedAt(status),
 		})
 	case c.is(operatorv1alpha1.ConditionPlanReady, metav1.ConditionFalse) && planBlockers[reason] != "":
 		add(consolev1.AttentionKind_ATTENTION_KIND_BLOCKED, planBlockers[reason], schemaBlockedNext(reason), operatorv1alpha1.ConditionPlanReady)
@@ -420,11 +423,15 @@ func schemaAttention(schema *operatorv1alpha1.PtahSchema, c conditions) []*conso
 			"Reconciliation is suspended; no new database operation starts.",
 			"Resume it to let the operator continue.", operatorv1alpha1.ConditionSuspended)
 	}
-	if len(out) == 0 && c.is(operatorv1alpha1.ConditionInSync, metav1.ConditionFalse) &&
-		c.reason(operatorv1alpha1.ConditionInSync) == "ScopedChanges" && c.reason(operatorv1alpha1.ConditionApprovalRequired) == "ApplyDisabled" {
-		add(consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
-			"The database differs from the artifact, and apply: Never only records the plan.",
-			"Read the plan, then change the policy or the database.", operatorv1alpha1.ConditionInSync)
+	held := c[operatorv1alpha1.ConditionApprovalRequired]
+	if len(out) == 0 && status.Plan != nil && held.Status == metav1.ConditionFalse &&
+		held.Reason == string(operatorv1alpha1.ReasonApplyDisabled) && held.ObservedGeneration == schema.Generation {
+		out = append(out, &consolev1.Attention{
+			Kind:     consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
+			Reason:   "The database differs from the artifact, and apply: Never only records the plan.",
+			NextStep: "Read the plan, then change the policy or the database.",
+			Since:    timestamp(&status.Plan.CreatedAt),
+		})
 	}
 	if !current {
 		add(consolev1.AttentionKind_ATTENTION_KIND_STALE_STATUS,
@@ -434,15 +441,32 @@ func schemaAttention(schema *operatorv1alpha1.PtahSchema, c conditions) []*conso
 	return out
 }
 
-// schemaFailure is what the last operation left for a person, dated by
-// ReconciliationFailed, or nil when it left nothing: an Apply whose outcome
-// nobody established, a proof stopped on a moved target, or a failure the
-// operator retries.
+// planPublishedAt dates a policy hold from its plan's publication. Ready
+// and ApprovalRequired can already be False when the operator sets the hold.
+func planPublishedAt(status operatorv1alpha1.PtahSchemaStatus) *timestamppb.Timestamp {
+	if status.Plan == nil || status.Journal == nil {
+		return nil
+	}
+	var latest metav1.Time
+	for _, entry := range status.Journal.Entries {
+		if entry.Type == operatorv1alpha1.JournalPlanPublished && entry.Plan == status.Plan.Name && entry.At.After(latest.Time) {
+			latest = entry.At
+		}
+	}
+	return timestamp(&latest)
+}
+
+// schemaFailure is what the last operation left for a person, or nil when it left nothing.
 func schemaFailure(schema *operatorv1alpha1.PtahSchema, c conditions) *consolev1.Attention {
 	attention := func(kind consolev1.AttentionKind, reason, next string) *consolev1.Attention {
-		return &consolev1.Attention{
-			Kind: kind, Reason: reason, NextStep: next, Since: c.since(operatorv1alpha1.ConditionReconciliationFailed),
+		condition := operatorv1alpha1.ConditionReconciliationFailed
+		if kind == consolev1.AttentionKind_ATTENTION_KIND_OUTCOME_UNKNOWN {
+			condition = operatorv1alpha1.ConditionApplying
+			if !c.is(condition, metav1.ConditionFalse) || c.reason(condition) != "OutcomeUnknown" {
+				return &consolev1.Attention{Kind: kind, Reason: reason, NextStep: next}
+			}
 		}
+		return &consolev1.Attention{Kind: kind, Reason: reason, NextStep: next, Since: c.since(condition)}
 	}
 	switch {
 	case outcomeUnknown(schema, c) && schema.DeletionTimestamp != nil:
