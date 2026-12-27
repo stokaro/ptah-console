@@ -3,7 +3,10 @@ package postgres
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -14,8 +17,8 @@ import (
 // Seal protects the ephemeral credentials shared by the console's replicas.
 // The encryption key remains in a mounted Secret.
 type Seal struct {
-	cipher cipher.AEAD
-	keyID  string
+	cipher      cipher.AEAD
+	revisionKey []byte
 }
 
 // LoadSeal reads a 256-bit key encoded as 64 hex characters.
@@ -42,12 +45,25 @@ func LoadSeal(path string) (*Seal, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(key)
-	return &Seal{cipher: aead, keyID: hex.EncodeToString(sum[:])}, nil
+	revisionKey, err := hkdf.Key(sha256.New, key, nil, "ptah-console shared configuration revision", 32)
+	if err != nil {
+		return nil, err
+	}
+	return &Seal{cipher: aead, revisionKey: revisionKey}, nil
 }
 
-// KeyID identifies replicas with the same mounted key.
-func (s *Seal) KeyID() string { return s.keyID }
+// Revision compares a replica's configuration and existing bcrypt hashes
+// without putting those hashes or an unkeyed digest of them in PostgreSQL.
+func (s *Seal) Revision(parts ...[]byte) string {
+	mac := hmac.New(sha256.New, s.revisionKey)
+	for _, part := range parts {
+		var length [8]byte
+		binary.BigEndian.PutUint64(length[:], uint64(len(part)))
+		_, _ = mac.Write(length[:])
+		_, _ = mac.Write(part)
+	}
+	return hex.EncodeToString(mac.Sum(nil))
+}
 
 // Encrypt protects plaintext and binds it to scope.
 func (s *Seal) Encrypt(plaintext, scope []byte) []byte {

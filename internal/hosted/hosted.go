@@ -9,10 +9,8 @@ package hosted
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +21,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -267,20 +264,20 @@ func (o *Options) openSharedState(ctx context.Context, config *accounts.Config, 
 	if o.SessionDatabaseFile == "" {
 		return func() {}, nil
 	}
-	revision, err := configRevision(config, passwords)
-	if err != nil {
-		return nil, err
-	}
 	seal, err := postgres.LoadSeal(o.SessionKeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("open shared sessions: %w", err)
+	}
+	revision, err := configRevision(config, passwords, seal)
+	if err != nil {
+		return nil, err
 	}
 	db, err := postgres.Open(ctx, o.SessionDatabaseFile)
 	if err != nil {
 		return nil, fmt.Errorf("open shared sessions: %w", err)
 	}
 	store, err := session.NewPostgresStore(ctx, db, config.InstallationID,
-		o.SessionGeneration, revision+":"+seal.KeyID(), session.Options{})
+		o.SessionGeneration, revision, session.Options{})
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open shared sessions: %w", err)
@@ -323,21 +320,20 @@ func (o Options) configurationProblem(config *accounts.Config) error {
 
 // configRevision requires every replica serving one generation to use the
 // same configuration and password hashes.
-func configRevision(config *accounts.Config, passwords *accounts.Passwords) (string, error) {
+func configRevision(config *accounts.Config, passwords *accounts.Passwords, seal *postgres.Seal) (string, error) {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.New()
-	_, _ = sum.Write(raw)
+	parts := make([][]byte, 0, len(config.Accounts)+1)
+	parts = append(parts, raw)
 	if passwords != nil {
 		for _, account := range config.Accounts {
 			hash, _ := passwords.Hash(account.ID)
-			_, _ = io.WriteString(sum, strconv.Itoa(len(hash))+":")
-			_, _ = sum.Write(hash)
+			parts = append(parts, hash)
 		}
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return seal.Revision(parts...), nil
 }
 
 // browserFor is the browser's side for how the configuration signs people
