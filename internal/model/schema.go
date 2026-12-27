@@ -420,11 +420,15 @@ func schemaAttention(schema *operatorv1alpha1.PtahSchema, c conditions) []*conso
 			"Reconciliation is suspended; no new database operation starts.",
 			"Resume it to let the operator continue.", operatorv1alpha1.ConditionSuspended)
 	}
-	if len(out) == 0 && c.is(operatorv1alpha1.ConditionInSync, metav1.ConditionFalse) &&
-		c.reason(operatorv1alpha1.ConditionInSync) == "ScopedChanges" && c.reason(operatorv1alpha1.ConditionApprovalRequired) == "ApplyDisabled" {
-		add(consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
-			"The database differs from the artifact, and apply: Never only records the plan.",
-			"Read the plan, then change the policy or the database.", operatorv1alpha1.ConditionInSync)
+	held := c[operatorv1alpha1.ConditionApprovalRequired]
+	if len(out) == 0 && status.Plan != nil && held.Status == metav1.ConditionFalse &&
+		held.Reason == string(operatorv1alpha1.ReasonApplyDisabled) && held.ObservedGeneration == schema.Generation {
+		out = append(out, &consolev1.Attention{
+			Kind:     consolev1.AttentionKind_ATTENTION_KIND_DRIFT,
+			Reason:   "The database differs from the artifact, and apply: Never only records the plan.",
+			NextStep: "Read the plan, then change the policy or the database.",
+			Since:    timestamp(&status.Plan.CreatedAt),
+		})
 	}
 	if !current {
 		add(consolev1.AttentionKind_ATTENTION_KIND_STALE_STATUS,
