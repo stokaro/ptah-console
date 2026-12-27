@@ -470,7 +470,7 @@ func TestMigrationClaimFailureNeedsAttention(t *testing.T) {
 			for _, item := range attention {
 				messages = append(messages, item.GetReason())
 			}
-			c.Assert(kinds(attention), qt.DeepEquals, append([]consolev1.AttentionKind{}, test.kinds...))
+			c.Assert(kinds(attention), qt.DeepEquals, append(make([]consolev1.AttentionKind, 0, len(test.kinds)), test.kinds...))
 			c.Assert(messages, qt.DeepEquals, test.messages)
 		})
 	}
