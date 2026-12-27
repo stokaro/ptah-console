@@ -481,6 +481,8 @@ enum SqlAccess {
   SQL_ACCESS_INTEGRITY_FAILED = 3;
   // The plan was written under a contract or format this console does not read.
   SQL_ACCESS_UNSUPPORTED = 4;
+  // The known statements are shown with their unread fields. Approval requires a full read.
+  SQL_ACCESS_DISPLAY_ONLY = 5;
 }
 
 enum PlanSelection {
@@ -530,6 +532,8 @@ message SchemaPlan {
   SqlAccess sql_access = 24;
   string sql_problem = 25;
   PlanSource source = 26;
+  // Field paths the console could not read, with no field values.
+  repeated string unread_fields = 27;
 }
 
 message GetSchemaPlanRequest {

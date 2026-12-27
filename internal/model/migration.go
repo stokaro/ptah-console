@@ -290,8 +290,15 @@ func migrationAttention(migration *operatorv1alpha1.PtahMigration, c conditions)
 	if why != "" {
 		add(consolev1.AttentionKind_ATTENTION_KIND_BLOCKED, why, next, operatorv1alpha1.ConditionMigrationBlocked)
 	}
-	// A failed run that left the history blocked is said once, as the block.
-	if run := status.LastRun; !historyBlocked && failedRun(run) && !unresolved(status) && !settled(status) &&
+	progressing := c[operatorv1alpha1.ConditionMigrationProgressing]
+	if progressing.Status == metav1.ConditionFalse && progressing.Reason == string(operatorv1alpha1.ReasonOperationFailed) &&
+		progressing.ObservedGeneration == migration.Generation {
+		out = append(out, &consolev1.Attention{
+			Kind:     consolev1.AttentionKind_ATTENTION_KIND_FAILED,
+			Reason:   progressing.Message,
+			NextStep: "Fix the cause the operator reported. It tries again after spec.execution.failureRetryInterval.",
+		})
+	} else if run := status.LastRun; !historyBlocked && failedRun(run) && !unresolved(status) && !settled(status) &&
 		!c.is(operatorv1alpha1.ConditionMigrationReady, metav1.ConditionTrue) {
 		add(consolev1.AttentionKind_ATTENTION_KIND_FAILED, run.Message,
 			"Fix the cause the run reported; the operator reads the history again at spec.interval and plans from there.",

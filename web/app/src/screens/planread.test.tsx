@@ -20,12 +20,21 @@ const unread = (access: SqlAccess) =>
     plan.sqlProblem = "What the plan reader said."
   })
 
+const displayOnly = () =>
+  storedPlan((plan) => {
+    plan.sqlAccess = SqlAccess.DISPLAY_ONLY
+    plan.unreadFields = ["statements[].inputs"]
+    plan.uid = ""
+    plan.schemaUid = ""
+  })
+
 const failedToLoad = () => {
   throw new ConnectError("the API server did not return the plan's SQL", Code.Unavailable)
 }
 
 /** Each way a schema plan can fail to reach the page whole, and what is said of it. */
 const refused: [string, () => SchemaPlan, RegExp][] = [
+  ["unread fields", displayOnly, /could not read every field/],
   ["UNSUPPORTED", () => unread(SqlAccess.UNSUPPORTED), /does not read/],
   ["INTEGRITY_FAILED", () => unread(SqlAccess.INTEGRITY_FAILED), /failed verification/],
   ["NOT_GRANTED", () => unread(SqlAccess.NOT_GRANTED), /may not read/],
@@ -99,6 +108,15 @@ describe("An approval of a plan the console could not read", () => {
       expect(within(dialog).getByRole("button", { name: "Confirm" })).toBeDisabled()
       expect(sent).toEqual([])
     })
+  })
+
+  it.each([
+    "/approve/application/schema/storefront",
+    "/console/schemas/application/storefront/plan",
+  ])("shows the known SQL and names unread fields on %s", async (path) => {
+    renderConsole(path, { schemas: [waitingSchema()], plan: displayOnly })
+    expect(await screen.findByText("statements[].inputs")).toBeVisible()
+    expect(screen.getByText(/CREATE TABLE/i)).toBeVisible()
   })
 
   it("is offered once the plan was read and verified", async () => {
