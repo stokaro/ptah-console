@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	connectrpc.com/connect/v2 v2.2.0
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/frankban/quicktest v1.14.6
 	github.com/go-jose/go-jose/v4 v4.1.9
