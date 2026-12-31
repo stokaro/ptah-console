@@ -21,14 +21,14 @@
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
     "@ptah/console-ui": "*",
-    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@storybook/addon-a11y": "11.1.0",
-    "@storybook/react-vite": "11.1.0",
-    "storybook": "11.1.0"
+    "@storybook/addon-a11y": "11.1.2",
+    "@storybook/react-vite": "11.1.2",
+    "storybook": "11.1.2"
   }
 }
